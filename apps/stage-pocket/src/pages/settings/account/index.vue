@@ -1,25 +1,31 @@
 <script setup lang="ts">
-import AccountSettingsPage from '@proj-airi/stage-pages/pages/settings/account/account-settings-page.vue'
-
-import { signOut } from '@proj-airi/stage-ui/libs/auth'
-import { useAuthStore } from '@proj-airi/stage-ui/stores/auth'
 import { useRouter } from 'vue-router'
 
-const authStore = useAuthStore()
 const router = useRouter()
 
-async function handleLogin() {
-  await authStore.requestLogin()
-}
-
-async function handleLogout() {
-  await signOut()
-  router.push('/settings')
+function openProviders() {
+  router.push('/settings/providers')
 }
 </script>
 
 <template>
-  <AccountSettingsPage @login="handleLogin" @logout="handleLogout" />
+  <div class="mx-auto max-w-xl flex flex-col gap-4 p-6">
+    <h1 class="text-xl font-semibold">
+      No Login Required
+    </h1>
+    <p class="text-sm opacity-80">
+      All account logins have been removed from this app. You can connect any free or custom API directly (such as OpenRouter free models, Groq, Google AI Studio / Gemini, Ollama, or any OpenAI-compatible endpoint).
+    </p>
+    <div>
+      <button
+        type="button"
+        class="rounded-lg bg-primary-500 px-4 py-2 text-sm text-white font-medium hover:bg-primary-600"
+        @click="openProviders"
+      >
+        Configure API Provider
+      </button>
+    </div>
+  </div>
 </template>
 
 <route lang="yaml">
