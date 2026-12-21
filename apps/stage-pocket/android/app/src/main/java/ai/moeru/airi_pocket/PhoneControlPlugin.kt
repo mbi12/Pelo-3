@@ -122,4 +122,85 @@ class PhoneControlPlugin : Plugin() {
         }
         call.resolve(JSObject().put("apps", apps))
     }
+
+    @PluginMethod
+    fun isAccessibilityEnabled(call: PluginCall) {
+        call.resolve(JSObject().put("enabled", AiriAccessibilityService.isEnabled()))
+    }
+
+    @PluginMethod
+    fun tap(call: PluginCall) {
+        val service = AiriAccessibilityService.instance
+        if (service == null) {
+            call.reject("Accessibility service is not enabled. Enable AIRI in Settings > Accessibility.")
+            return
+        }
+        val x = call.getFloat("x")
+        val y = call.getFloat("y")
+        if (x == null || y == null) {
+            call.reject("x and y are required")
+            return
+        }
+        val ok = service.performTap(x, y)
+        call.resolve(JSObject().put("ok", ok))
+    }
+
+    @PluginMethod
+    fun swipe(call: PluginCall) {
+        val service = AiriAccessibilityService.instance
+        if (service == null) {
+            call.reject("Accessibility service is not enabled. Enable AIRI in Settings > Accessibility.")
+            return
+        }
+        val startX = call.getFloat("startX")
+        val startY = call.getFloat("startY")
+        val endX = call.getFloat("endX")
+        val endY = call.getFloat("endY")
+        val durationMs = call.getLong("durationMs") ?: 350L
+        if (startX == null || startY == null || endX == null || endY == null) {
+            call.reject("startX, startY, endX, and endY are required")
+            return
+        }
+        val ok = service.performSwipe(startX, startY, endX, endY, durationMs)
+        call.resolve(JSObject().put("ok", ok))
+    }
+
+    @PluginMethod
+    fun globalAction(call: PluginCall) {
+        val service = AiriAccessibilityService.instance
+        if (service == null) {
+            call.reject("Accessibility service is not enabled. Enable AIRI in Settings > Accessibility.")
+            return
+        }
+        val action = call.getString("action") ?: ""
+        val ok = service.runGlobalAction(action)
+        call.resolve(JSObject().put("ok", ok).put("action", action))
+    }
+
+    @PluginMethod
+    fun getScreenElements(call: PluginCall) {
+        val service = AiriAccessibilityService.instance
+        if (service == null) {
+            call.reject("Accessibility service is not enabled. Enable AIRI in Settings > Accessibility.")
+            return
+        }
+        val maxItems = call.getInt("maxItems") ?: 120
+        call.resolve(JSObject().put("elements", service.getScreenElements(maxItems)))
+    }
+
+    @PluginMethod
+    fun clickText(call: PluginCall) {
+        val service = AiriAccessibilityService.instance
+        if (service == null) {
+            call.reject("Accessibility service is not enabled. Enable AIRI in Settings > Accessibility.")
+            return
+        }
+        val text = call.getString("text")
+        if (text.isNullOrBlank()) {
+            call.reject("text is required")
+            return
+        }
+        val ok = service.clickByText(text)
+        call.resolve(JSObject().put("ok", ok).put("text", text))
+    }
 }
