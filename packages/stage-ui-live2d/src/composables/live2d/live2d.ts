@@ -1,0 +1,73 @@
+import { defineDeviceSetting, useDeviceSetting, useModelScopedSetting, useVersionedDeviceSetting } from '@proj-airi/stage-shared/storage'
+import { defineStore } from 'pinia'
+
+// The settings that this module reads and writes.
+defineDeviceSetting('live2d', 'auto-blink-enabled')
+defineDeviceSetting('live2d', 'force-auto-blink-enabled')
+defineDeviceSetting('live2d', 'max-fps')
+defineDeviceSetting('live2d', 'render-scale')
+
+export type Live2DMotionDriver = 'magic' | 'universal'
+
+const live2dMotionDriver = useModelScopedSetting<Live2DMotionDriver>('live2d', 'live2d.motion-driver', 'universal')
+const live2dEyeTracking = useModelScopedSetting<boolean>('live2d', 'live2d.eye-tracking', true)
+/** Offset from model center to the eyes of the model, in percentages of full model width/height */
+const live2dModelEyeOffset = useModelScopedSetting('live2d', 'live2d.model-eye-offset', { x: 0, y: 0 })
+const live2dIdleAnimationEnabled = useModelScopedSetting<boolean>('live2d', 'live2d.idle-animation-enabled', true)
+/** Let the avatar look around while no cursor tracking source is active. */
+const live2dForceIdleEyeAnimation = useModelScopedSetting<boolean>('live2d', 'live2d.idle-eye-animation-enabled', true)
+const live2dAutoBlinkEnabled = useVersionedDeviceSetting<boolean>('live2d.auto-blink-enabled', true, {
+  defaultVersion: '2.0.0',
+  satisfiesVersionBy(beforeVersion, afterVersion) {
+    if (beforeVersion === afterVersion) {
+      return true
+    }
+
+    return false
+  },
+})
+const live2dForceAutoBlinkEnabled = useVersionedDeviceSetting<boolean>('live2d.force-auto-blink-enabled', true, {
+  defaultVersion: '2.0.0',
+  satisfiesVersionBy(beforeVersion, afterVersion) {
+    if (beforeVersion === afterVersion) {
+      return true
+    }
+
+    return false
+  },
+})
+const live2dExpressionEnabled = useModelScopedSetting<boolean>('live2d', 'live2d.expression-enabled', false)
+const live2dShadowEnabled = useModelScopedSetting<boolean>('live2d', 'live2d.shadow-enabled', true)
+const live2dMaxFps = useDeviceSetting<number>('live2d.max-fps', 0)
+const live2dRenderScale = useDeviceSetting<number>('live2d.render-scale', 2)
+
+function resetState() {
+  live2dMotionDriver.reset()
+  live2dEyeTracking.reset()
+  live2dModelEyeOffset.reset()
+  live2dIdleAnimationEnabled.reset()
+  live2dForceIdleEyeAnimation.reset()
+  live2dAutoBlinkEnabled.reset()
+  live2dForceAutoBlinkEnabled.reset()
+  live2dExpressionEnabled.reset()
+  live2dShadowEnabled.reset()
+  live2dMaxFps.reset()
+  live2dRenderScale.reset()
+}
+
+export const useSettingsLive2d = defineStore('settings-live2d', () => {
+  return {
+    live2dMotionDriver,
+    live2dEyeTracking,
+    live2dModelEyeOffset,
+    live2dIdleAnimationEnabled,
+    live2dForceIdleEyeAnimation,
+    live2dAutoBlinkEnabled,
+    live2dForceAutoBlinkEnabled,
+    live2dExpressionEnabled,
+    live2dShadowEnabled,
+    live2dMaxFps,
+    live2dRenderScale,
+    resetState,
+  }
+})
