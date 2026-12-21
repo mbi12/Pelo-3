@@ -7,6 +7,7 @@ on:
       - arena/2e57f960-pelo-3
     paths:
       - apps/stage-pocket/**
+      - packages/stage-ui/**
       - .github/workflows/build-pocket-android-debug.yml
 
 permissions:
