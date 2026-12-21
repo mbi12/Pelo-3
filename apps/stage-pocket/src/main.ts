@@ -2,19 +2,6 @@ import type { Plugin } from 'vue'
 import type { Router, RouteRecordRaw } from 'vue-router'
 
 import Tres from '@tresjs/core'
-
-// Polyfill Promise.withResolvers for older Android/Huawei System WebView (pre-Chromium 119).
-if (typeof (Promise as any).withResolvers !== 'function') {
-  ;(Promise as any).withResolvers = function <T>() {
-    let resolve!: (value: T | PromiseLike<T>) => void
-    let reject!: (reason?: unknown) => void
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res
-      reject = rej
-    })
-    return { promise, resolve, reject }
-  }
-}
 import NProgress from 'nprogress'
 
 import { App as CapacitorApp } from '@capacitor/app'

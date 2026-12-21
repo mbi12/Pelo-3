@@ -110,7 +110,12 @@ async function loadStartup() {
 }
 
 onMounted(() => {
-  initPhoneControlRuntime()
+  try {
+    initPhoneControlRuntime()
+  }
+  catch (error) {
+    console.warn('PhoneControl runtime init failed:', error)
+  }
   void startup.run('route', () => router.isReady()).catch(error => console.error('Initial route failed:', error))
   void loadStartup()
 })
