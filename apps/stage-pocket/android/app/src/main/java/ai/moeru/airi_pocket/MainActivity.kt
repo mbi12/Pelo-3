@@ -3,7 +3,9 @@ package ai.moeru.airi_pocket
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
+import android.view.View
 import android.webkit.SslErrorHandler
+import android.webkit.WebSettings
 import android.webkit.WebView
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeActivity
@@ -33,6 +35,7 @@ class MainActivity : BridgeActivity() {
 
         val bridge = bridge ?: return
         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
+        configureWebViewForPerformance(bridge.webView)
         installWebSocketBridge(bridge)
 
         if (!bridge.isDevMode) {
@@ -53,6 +56,18 @@ class MainActivity : BridgeActivity() {
                 webView.evaluateJavascript(script, callback)
             }
         } ?: callback(null)
+    }
+
+    private fun configureWebViewForPerformance(webView: WebView) {
+        // Ensure smooth hardware-accelerated rendering (Live2D / Three.js / WebGL)
+        // on devices such as Huawei P40 (Kirin 990 5G, Mali-G76 MP16).
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.settings.apply {
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
     }
 
     private fun installWebSocketBridge(bridge: Bridge) {
