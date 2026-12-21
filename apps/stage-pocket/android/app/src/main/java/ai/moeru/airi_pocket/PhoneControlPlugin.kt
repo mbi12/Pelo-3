@@ -203,4 +203,42 @@ class PhoneControlPlugin : Plugin() {
         val ok = service.clickByText(text)
         call.resolve(JSObject().put("ok", ok).put("text", text))
     }
+
+    override fun load() {
+        super.load()
+        AiriNotificationListenerService.onNotificationCallback = { entry ->
+            notifyListeners("notificationReceived", entry)
+        }
+    }
+
+    override fun handleOnDestroy() {
+        AiriNotificationListenerService.onNotificationCallback = null
+        super.handleOnDestroy()
+    }
+
+    @PluginMethod
+    fun isNotificationAccessEnabled(call: PluginCall) {
+        call.resolve(JSObject().put("enabled", AiriNotificationListenerService.isEnabled()))
+    }
+
+    @PluginMethod
+    fun openNotificationAccessSettings(call: PluginCall) {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        call.resolve(JSObject().put("opened", true))
+    }
+
+    @PluginMethod
+    fun getRecentNotifications(call: PluginCall) {
+        val limit = call.getInt("limit") ?: 20
+        call.resolve(JSObject().put("notifications", AiriNotificationListenerService.getRecent(limit)))
+    }
+
+    @PluginMethod
+    fun clearNotificationsHistory(call: PluginCall) {
+        AiriNotificationListenerService.clearHistory()
+        call.resolve(JSObject().put("cleared", true))
+    }
 }

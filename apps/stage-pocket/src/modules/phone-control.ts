@@ -33,6 +33,14 @@ export type GlobalPhoneAction
     | 'quick_settings'
     | 'power_dialog'
 
+export interface PhoneNotification {
+  id: number
+  packageName: string
+  title: string
+  text: string
+  timestamp: number
+}
+
 export interface PhoneControlPlugin {
   openApp: (options: { packageName: string }) => Promise<{ opened: boolean, packageName: string }>
   openUrl: (options: { url: string }) => Promise<{ opened: boolean, url: string }>
@@ -46,6 +54,11 @@ export interface PhoneControlPlugin {
   globalAction: (options: { action: GlobalPhoneAction }) => Promise<{ ok: boolean, action: string }>
   getScreenElements: (options?: { maxItems?: number }) => Promise<{ elements: ScreenElement[] }>
   clickText: (options: { text: string }) => Promise<{ ok: boolean, text: string }>
+  isNotificationAccessEnabled: () => Promise<{ enabled: boolean }>
+  openNotificationAccessSettings: () => Promise<{ opened: boolean }>
+  getRecentNotifications: (options?: { limit?: number }) => Promise<{ notifications: PhoneNotification[] }>
+  clearNotificationsHistory: () => Promise<{ cleared: boolean }>
+  addListener: (eventName: 'notificationReceived', listenerFunc: (notification: PhoneNotification) => void) => Promise<{ remove: () => Promise<void> }>
 }
 
 /** Native Android phone control plugin for launching apps, alarms, settings, and dialer. */
