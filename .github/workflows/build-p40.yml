@@ -87,6 +87,12 @@ jobs:
           fi
           cp -v "$RUNNER_TEMP/build-p40.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
           cp -v "$RUNNER_TEMP/gradle-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          # Record whether the fingerprint patch produced the published APK.
+          if [ -f "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" ]; then
+            echo "patched" > "$RUNNER_TEMP/apk/patch-status.txt"
+          else
+            echo "unpatched-fallback" > "$RUNNER_TEMP/apk/patch-status.txt"
+          fi
           ls -lh "$RUNNER_TEMP/apk/" || true
 
           git config user.name "github-actions[bot]"
