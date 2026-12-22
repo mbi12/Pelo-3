@@ -55,24 +55,33 @@ jobs:
       # publish step falls back to the unpatched APK.
       - name: Patch compileSdk fingerprint to API 31 and re-sign (EMUI 12)
         working-directory: droid
-        continue-on-error: true
+        if: always()
         run: |
-          set -e
-          SRC=$(ls app/build/outputs/apk/p40/debug/*.apk | head -1)
-          test -n "$SRC"
-          mkdir -p "$RUNNER_TEMP/patched"
-          python3 scripts/patch-manifest-sdk.py "$SRC" "$RUNNER_TEMP/unsigned.apk"
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/zipalign" -f -p 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android \
-            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
-            -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
-          "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" --ks-pass pass:android \
-            --key-pass pass:android --ks-key-alias androiddebugkey \
-            --v1-signing-enabled true --v2-signing-enabled true \
-            --v3-signing-enabled false --v4-signing-enabled false \
-            --out "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --verbose "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk"
+          set +e
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            SRC=$(ls app/build/outputs/apk/p40/debug/*arm64-v8a*.apk | head -1)
+            echo "patching $SRC"
+            test -n "$SRC" || exit 1
+            mkdir -p "$RUNNER_TEMP/patched"
+            python3 scripts/patch-manifest-sdk.py "$SRC" "$RUNNER_TEMP/unsigned.apk"
+            BT=$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/* 2>/dev/null | sort -V | tail -1)
+            echo "build-tools: $BT"
+            test -n "$BT" || exit 1
+            "$BT/zipalign" -f -p 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+            "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" --ks-pass pass:android \
+              --key-pass pass:android --ks-key-alias androiddebugkey \
+              --v1-signing-enabled true --v2-signing-enabled true \
+              --v3-signing-enabled false --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" "$RUNNER_TEMP/aligned.apk"
+            "$BT/apksigner" verify --verbose "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk"
+          } 2>&1 | tee "$RUNNER_TEMP/patch.log"
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > "$RUNNER_TEMP/patch-exit.txt"
+          exit "$rc"
 
       - name: Publish APK and log to apk-p40-latest branch
         if: always()
@@ -87,6 +96,8 @@ jobs:
           fi
           cp -v "$RUNNER_TEMP/build-p40.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
           cp -v "$RUNNER_TEMP/gradle-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/patch.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/patch-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
           # Record whether the fingerprint patch produced the published APK.
           if [ -f "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" ]; then
             echo "patched" > "$RUNNER_TEMP/apk/patch-status.txt"
