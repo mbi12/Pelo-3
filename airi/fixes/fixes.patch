@@ -768,6 +768,347 @@ index a815c54..40a54fb 100644
  const status = ref('')
  const busy = ref(false)
  async function allowOverlay() { busy.value = true; try { await FloatingCompanion.requestOverlayPermission(); status.value = 'Enable “Display over other apps” for AIRI in Android settings, then return here.' } catch { status.value = 'This feature is available in the Android app only.' } finally { busy.value = false } }
+diff --git a/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts b/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
+index 0446b6c..c0af40c 100644
+--- a/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
++++ b/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
+@@ -2168,6 +2168,27 @@ it('runs consecutive orchestrator turns through the real Responses adapter', asy
+   expect(JSON.stringify(harness.lifecycleRecords)).toContain('answer')
+ })
+ 
++// ROOT CAUSE:
++// A token or a tag that the model wrote wrong hid all of its reply, so the chat stored an empty bubble.
++it.each([
++  ['<|ACT {"emotion":"happy"}> My name is Iru!', 'My name is Iru!'],
++  ['<emotion> My name is Iru!', 'My name is Iru!'],
++])('shows and speaks the words of %s', async (reply, words) => {
++  const harness = createHarness()
++  const literals: string[] = []
++  harness.runtime.hooks.onTokenLiteral(async (text) => {
++    literals.push(text)
++  })
++  harness.stream.mockImplementationOnce(async (_model, _provider, _context, options) => {
++    await options?.onStreamEvent?.({ type: 'text-delta', text: reply })
++  })
++  await harness.runtime.ingest('What is your name', { model: 'test', chatProvider: provider })
++  const saved = harness.sessionMessages['session-1'].at(-1)
++  expect(saved).toMatchObject({ role: 'assistant', slices: [{ type: 'text' }] })
++  expect(saved?.role === 'assistant' && saved.slices.map(slice => slice.type === 'text' && slice.text.trim())).toEqual([words])
++  expect(literals.join('').trim()).toBe(words)
++})
++
+ describe('chat stickers', () => {
+   it('renders a split marker once without sending it to speech or special hooks', async () => {
+     const harness = createHarness()
+diff --git a/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts b/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
+index 4e67d4d..59cfba8 100644
+--- a/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
++++ b/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
+@@ -14,7 +14,7 @@ import { chatMessagesToTurns } from '../messages/chat-completions'
+ import { formatTimePrefix } from '../messages/datetime-prefix'
+ import { renderConversationPreview } from '../messages/preview'
+ import { createChatHooks } from './agent-hooks'
+-import { useLlmmarkerParser } from './llm-marker-parser'
++import { recoverHiddenReply, useLlmmarkerParser } from './llm-marker-parser'
+ import { invocationsOf } from './recipe'
+ import { categorizeResponse, createStreamingCategorizer } from './response-categoriser'
+ 
+@@ -1413,6 +1413,22 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
+       if (shouldAbort())
+         return
+ 
++      // A control token or a tag that the model wrote wrong can hide all of its reply. Show the words then.
++      if (fullText.trim() && buildingMessage.slices.every(slice => slice.type === 'text' && !slice.text.trim())) {
++        const recovered = await recoverHiddenReply(fullText)
++        if (shouldAbort())
++          return
++        if (recovered) {
++          buildingMessage.content = recovered
++          buildingMessage.slices = [{ type: 'text', text: recovered }]
++          buildingMessage.categorization = { reasoning: buildingMessage.categorization?.reasoning ?? '', speech: recovered }
++          await hooks.emitTokenLiteralHooks(recovered, streamingMessageContext)
++          if (shouldAbort())
++            return
++          updateStream(sessionId, buildingMessage)
++        }
++      }
++
+       generationCompleted = true
+       buildingMessage.generationTranscript = generatedTurn
+       try {
+diff --git a/packages/core-agent/src/runtime/llm-marker-parser.test.ts b/packages/core-agent/src/runtime/llm-marker-parser.test.ts
+index a62db1f..66a0938 100644
+--- a/packages/core-agent/src/runtime/llm-marker-parser.test.ts
++++ b/packages/core-agent/src/runtime/llm-marker-parser.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from 'vitest'
+ 
+-import { useLlmmarkerParser } from './llm-marker-parser'
++import { recoverHiddenReply, useLlmmarkerParser } from './llm-marker-parser'
+ 
+ /**
+  * @example
+@@ -89,3 +89,70 @@ describe('useLlmmarkerParser', () => {
+     expect(collectedLiterals.join('')).toBe('查曼谷和上海未来三天的天气。第 1/3 步完成。')
+   })
+ })
++
++// ROOT CAUSE:
++// A model often writes the closing `|>` of a control token wrong. The parser then waited for `|>` until the reply
++// ended, so the chat showed an empty bubble, while the history told the model that it had answered.
++describe('tokens that a model writes wrong', () => {
++  async function parse(reply: string, chunkLength: number) {
++    let literal = ''
++    const specials: string[] = []
++    const parser = useLlmmarkerParser({
++      onLiteral: (text) => {
++        literal += text
++      },
++      onSpecial: (special) => {
++        specials.push(special)
++      },
++    })
++    for (let start = 0; start < reply.length; start += chunkLength)
++      await parser.consume(reply.slice(start, start + chunkLength))
++    await parser.end()
++    return { literal: literal.trim(), specials }
++  }
++
++  const act = '<|ACT {"emotion":"happy"}|>'
++
++  it.each([
++    '<|ACT {"emotion":"happy"}> My name is Iru!',
++    '<|ACT {"emotion":"happy"}| My name is Iru!',
++    '<|ACT {"emotion":"happy"} My name is Iru!',
++    '<|ACT {"emotion":"happy"}}|> My name is Iru!',
++    '<ACT {"emotion":"happy"}> My name is Iru!',
++    '<ACT {"emotion":"happy"}|> My name is Iru!',
++  ])('keeps the words after %s', async (reply) => {
++    for (const chunkLength of [1, 3, 7, reply.length])
++      expect(await parse(reply, chunkLength)).toEqual({ literal: 'My name is Iru!', specials: [act] })
++  })
++
++  it('ends delays and stickers the same way', async () => {
++    for (const chunkLength of [1, 4, 100]) {
++      expect(await parse('<|DELAY 1> Wow <|STICKER heart> yes <DELAY 3> ok', chunkLength)).toEqual({
++        literal: 'Wow  yes  ok',
++        specials: ['<|DELAY 1|>', '<|STICKER heart|>', '<|DELAY 3|>'],
++      })
++    }
++  })
++
++  it('leaves correct tokens and ordinary text as they are', async () => {
++    const reply = `<|ACT {"emotion":{"name":"happy","intensity":1},"motion":"wave }>"}|> I <3 you, a<b, <ACTUALLY> <Dog>`
++    for (const chunkLength of [1, 5, 500]) {
++      expect(await parse(reply, chunkLength)).toEqual({
++        literal: 'I <3 you, a<b, <ACTUALLY> <Dog>',
++        specials: ['<|ACT {"emotion":{"name":"happy","intensity":1},"motion":"wave }>"}|>'],
++      })
++    }
++  })
++
++  it.each([
++    ['<|ACT happy> My name is Iru!', 'My name is Iru!'],
++    ['<|ACT happy My name is Iru!', 'My name is Iru!'],
++    ['<response>My name is Iru!</response>', 'My name is Iru!'],
++    ['<emotion> My name is Iru!', 'My name is Iru!'],
++    ['<think>secret plan', ''],
++    ['<|ACT {"emotion":"happy"}|>', ''],
++    ['<|ACT {"emo', ''],
++  ])('recovers the words of %s', async (reply, words) => {
++    expect(await recoverHiddenReply(reply)).toBe(words)
++  })
++})
+diff --git a/packages/core-agent/src/runtime/llm-marker-parser.ts b/packages/core-agent/src/runtime/llm-marker-parser.ts
+index b6cfb7b..045fced 100644
+--- a/packages/core-agent/src/runtime/llm-marker-parser.ts
++++ b/packages/core-agent/src/runtime/llm-marker-parser.ts
+@@ -2,6 +2,9 @@ const TAG_OPEN = '<|'
+ const TAG_CLOSE = '|>'
+ const ESCAPED_TAG_OPEN = '<{\'|\'}'
+ const ESCAPED_TAG_CLOSE = '{\'|\'}>'
++// A model can also drop the first `|` of a token, as in `<ACT {...}|>`.
++const BARE_TOKEN_OPEN = /<(?:ACT|CALL|DELAY)\s+(?=[{[\d])/
++const PARTIAL_BARE_TOKEN_OPEN = /<(?:A(?:C(?:T\s*)?)?|C(?:A(?:L(?:L\s*)?)?)?|D(?:E(?:L(?:A(?:Y\s*)?)?)?)?)$/
+ 
+ /** A point in the text. The parser settles it once every literal before it is handled. */
+ interface MarkerFlush {
+@@ -13,6 +16,74 @@ type MarkerToken
+     | { type: 'special', value: string }
+     | { type: 'flush', flush: MarkerFlush }
+ 
++/** The index after the bracket that closes the JSON value at `start`, when the text holds all of the value. */
++function jsonEnd(text: string, start: number): number | undefined {
++  let depth = 0
++  let inString = false
++  for (let index = start; index < text.length; index++) {
++    const char = text[index]
++    if (inString) {
++      if (char === '\\')
++        index++
++      else if (char === '"')
++        inString = false
++    }
++    else if (char === '"') {
++      inString = true
++    }
++    else if (char === '{' || char === '[') {
++      depth++
++    }
++    else if (char === '}' || char === ']') {
++      depth--
++      if (depth === 0)
++        return index + 1
++    }
++  }
++}
++
++/**
++ * Finds the end of a control token from its payload. Models often write the closing `|>` wrong, for example as `>`.
++ * Without this, the rest of the reply stays inside the token and the chat shows an empty bubble.
++ *
++ * `text` starts with the token. Returns the length of the token and its correct form, or undefined when the text does
++ * not hold the end yet, or when it is not such a token.
++ */
++function closeByPayload(text: string): { length: number, special: string } | undefined {
++  const head = /^<\|?(ACT|CALL|DELAY|STICKER)\s+/.exec(text)
++  if (!head)
++    return
++
++  const [{ length: start }, name] = head
++  let end: number | undefined
++  if (name === 'ACT' || name === 'CALL') {
++    if (text[start] === '{' || text[start] === '[')
++      end = jsonEnd(text, start)
++  }
++  else {
++    // A delay is a number and a sticker is an id. Any other next character means that the payload is something else.
++    const value = (name === 'DELAY' ? /^\d+(?:\.\d+)?/ : /^[a-z0-9-]+/).exec(text.slice(start))?.[0]
++    if (value && /^[\s|>]/.test(text.slice(start + value.length)))
++      end = start + value.length
++  }
++  if (end === undefined)
++    return
++
++  // The closing mark can follow extra brackets, or lack one of its characters.
++  const rest = text.slice(end)
++  const closer = /^\s*(?:[\]}]\s*)*(?:\|\s*>|[|>])?/.exec(rest)![0]
++  // More text can still change the closing mark.
++  if (closer.length === rest.length && !closer.endsWith('>'))
++    return
++  if (text.startsWith(TAG_OPEN) && closer.trim() === TAG_CLOSE)
++    return { length: end + closer.length, special: text.slice(0, end + closer.length) }
++
++  return {
++    length: end + (/[\]}|>]/.test(closer) ? closer.length : 0),
++    special: `${TAG_OPEN}${name} ${text.slice(start, end)}${TAG_CLOSE}`,
++  }
++}
++
+ interface MarkerParserOptions {
+   minLiteralEmitLength?: number
+ }
+@@ -89,11 +160,15 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+ 
+       while (buffer.length > 0) {
+         if (!inTag) {
+-          const openTagIndex = buffer.indexOf(TAG_OPEN)
++          const marked = buffer.indexOf(TAG_OPEN)
++          const bare = BARE_TOKEN_OPEN.exec(buffer)?.index ?? -1
++          const openTagIndex = bare >= 0 && (marked < 0 || bare < marked) ? bare : marked
+           if (openTagIndex < 0) {
+-            if (buffer.length - tailLength >= minLiteralEmitLength) {
+-              const emit = buffer.slice(0, -tailLength)
+-              buffer = buffer.slice(-tailLength)
++            const partial = PARTIAL_BARE_TOKEN_OPEN.exec(buffer)?.index ?? buffer.length
++            const emitLength = Math.min(buffer.length - tailLength, partial)
++            if (emitLength >= minLiteralEmitLength) {
++              const emit = buffer.slice(0, emitLength)
++              buffer = buffer.slice(emitLength)
+               await onLiteral(emit)
+             }
+             break
+@@ -107,13 +182,17 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+           inTag = true
+         }
+         else {
+-          const closeTagIndex = buffer.indexOf(TAG_CLOSE)
+-          if (closeTagIndex < 0)
+-            break
++          let token = closeByPayload(buffer)
++          if (!token) {
++            const closeTagIndex = buffer.indexOf(TAG_CLOSE)
++            if (closeTagIndex < 0)
++              break
++            const length = closeTagIndex + TAG_CLOSE.length
++            token = { length, special: buffer.slice(0, length) }
++          }
+ 
+-          const emit = buffer.slice(0, closeTagIndex + TAG_CLOSE.length)
+-          buffer = buffer.slice(closeTagIndex + TAG_CLOSE.length)
+-          await onSpecial(emit)
++          buffer = buffer.slice(token.length)
++          await onSpecial(token.special)
+           inTag = false
+         }
+       }
+@@ -126,6 +205,11 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+         buffer = ''
+       }
+     },
++
++    /** The token that has no end yet, or an empty string. */
++    openToken() {
++      return inTag ? buffer : ''
++    },
+   }
+ }
+ 
+@@ -168,6 +252,31 @@ function createLlmMarkerStream(input: ReadableStream<string | MarkerFlush>, opti
+   return stream
+ }
+ 
++/**
++ * The words of a whole reply without its control tokens, reasoning, and tags.
++ *
++ * Use when:
++ * - The streaming parsers hid all of a reply, so the chat can still show what the model wrote.
++ */
++export async function recoverHiddenReply(text: string): Promise<string> {
++  let words = ''
++  const keep = (literal: string) => {
++    words += literal
++  }
++  const parser = createLlmMarkerParser()
++  await parser.consume(text, keep, () => {})
++  await parser.flush(keep)
++  // A token that never ends can hold the reply. Drop its name and its payload: unfinished JSON to the end of the line,
++  // or one word.
++  const open = parser.openToken().replace(/^<\|?\w*[ \t]*/, '')
++  words += open.replace(open.startsWith('{') || open.startsWith('[') ? /^.*/ : /^[\w-]*(?:\|?>|\|)?/, '')
++
++  return words
++    .replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
++    .replace(/<\/?[a-z][^<>]*>/gi, '')
++    .trim()
++}
++
+ /**
+  * Creates a streaming parser for LLM responses with AIRI special markers.
+  *
+diff --git a/packages/i18n/src/locales/en/base.yaml b/packages/i18n/src/locales/en/base.yaml
+index bcc10ac..fbf24f8 100644
+--- a/packages/i18n/src/locales/en/base.yaml
++++ b/packages/i18n/src/locales/en/base.yaml
+@@ -60,7 +60,7 @@ prompt:
+     - <{'|'}DELAY 1{'|'}> (Delay for 1 second)
+     - <{'|'}DELAY 3{'|'}> (Delay for 3 seconds)
+ 
+-    And the last, do what ever you want!
++    And the last, do what ever you want! But when you are asked a question, always answer it clearly first.
+ toaster:
+   pwaUpdateReady:
+     message: New version ready, reload now?
 diff --git a/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts b/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts
 new file mode 100644
 index 0000000..0e5f25c
