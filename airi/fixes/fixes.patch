@@ -33,10 +33,10 @@ index 5cd3392..3d10850 100644
  </manifest>
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt
 new file mode 100644
-index 0000000..9b2066b
+index 0000000..bcf01db
 --- /dev/null
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,121 @@
 +package ai.moeru.airi_pocket
 +
 +import android.app.Activity
@@ -61,7 +61,9 @@ index 0000000..9b2066b
 +    private const val ON_SCREEN = "on-screen"
 +    // The last events of the web app, see modules/crash-notes.ts. In a file, so they outlive the app's process.
 +    private const val NOTES = "recent-events.txt"
-+    private const val NOTE_LIMIT = 15
++    private const val NOTE_LIMIT = 30
++    // Written when the screen engine failed twice in a row, see takeCrashLoop.
++    private const val CRASH_LOOP = "crash-loop"
 +    private var installed = false
 +    private val notes = ArrayDeque<String>()
 +    // The notes of the run before this one.
@@ -100,7 +102,8 @@ index 0000000..9b2066b
 +                engineLog(),
 +                if (events.isEmpty()) "" else "Before it:\n$events",
 +            ).filter { it.isNotEmpty() }.joinToString("\n\n")
-+            File(context.filesDir, FILE).writeText(report.take(4000))
++            // Room for every note. The newest ones are at the end.
++            File(context.filesDir, FILE).writeText(report.take(6000))
 +        }
 +    }
 +
@@ -114,6 +117,13 @@ index 0000000..9b2066b
 +            }.toList()
 +        }.takeLast(5).joinToString("\n") { it.take(180) }
 +    }.getOrDefault("")
++
++    fun markCrashLoop(context: Context) {
++        runCatching { File(context.filesDir, CRASH_LOOP).createNewFile() }
++    }
++
++    /** True once, at the first start after the screen engine failed twice in a row. */
++    fun takeCrashLoop(context: Context): Boolean = File(context.filesDir, CRASH_LOOP).delete()
 +
 +    fun setOnScreen(context: Context, onScreen: Boolean) {
 +        val marker = File(context.filesDir, ON_SCREEN)
@@ -144,6 +154,9 @@ index 0000000..9b2066b
 +class CrashNotes(private val context: Context) {
 +    @JavascriptInterface
 +    fun note(text: String) = CrashReport.note(context, text)
++
++    @JavascriptInterface
++    fun takeCrashLoop() = CrashReport.takeCrashLoop(context)
 +}
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
 new file mode 100644
@@ -409,7 +422,7 @@ index b4b6939..c8f3040 100644
          p.color = 0x33000000; canvas.drawOval(RectF(-43f, 67f, 43f, 82f), p)
          // legs and shoes
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-index 1e59604..c7634dd 100644
+index 1e59604..8a21d20 100644
 --- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 @@ -3,12 +3,16 @@ package ai.moeru.airi_pocket
@@ -473,7 +486,7 @@ index 1e59604..c7634dd 100644
      override fun onDestroy() {
          webSocketBridge?.dispose()
          super.onDestroy()
-@@ -79,6 +101,31 @@ class MainActivity : BridgeActivity() {
+@@ -79,6 +101,34 @@ class MainActivity : BridgeActivity() {
          }
      }
  
@@ -493,7 +506,10 @@ index 1e59604..c7634dd 100644
 +            val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
 +            lastRendererLossAt = now
 +            // A screen that fails again at once would restart forever, so Android closes the app then.
-+            if (repeating) return false
++            if (repeating) {
++                CrashReport.markCrashLoop(this@MainActivity)
++                return false
++            }
 +
 +            (webView.parent as? ViewGroup)?.removeView(webView)
 +            webView.destroy()
@@ -519,14 +535,14 @@ index bf25109..6bce2c8 100644
      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
      <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
 diff --git a/apps/stage-pocket/src/App.vue b/apps/stage-pocket/src/App.vue
-index 66cc76f..6693637 100644
+index 66cc76f..6d077b5 100644
 --- a/apps/stage-pocket/src/App.vue
 +++ b/apps/stage-pocket/src/App.vue
 @@ -27,6 +27,9 @@ import { RouterView, useRouter } from 'vue-router'
  import { toast, Toaster } from 'vue-sonner'
  
  import { useDevicePermissions } from './composables/device-permissions'
-+import { installCrashNotes } from './modules/crash-notes'
++import { installCrashNotes, recoverFromCrashLoop } from './modules/crash-notes'
 +import { installDeviceSpeech } from './modules/device-speech'
 +import { setUpGeminiVoice } from './modules/gemini-voice-setup'
  import { getHostWebSocketConnector } from './modules/websocket-bridge'
@@ -541,7 +557,15 @@ index 66cc76f..6693637 100644
  
  // Defined in `styles/main.css`, so they follow the theme hue (including `dynamic-hue`) and dark mode.
  const primaryColor = 'var(--stage-transition-primary)'
-@@ -99,6 +104,7 @@ async function loadStartup() {
+@@ -87,6 +92,7 @@ async function loadStartup() {
+     await startup.run('modelIndex', () => displayModelsStore.initialize())
+     await startup.run('card', async () => {
+       await cardStore.initialize()
++      await recoverFromCrashLoop()
+       // Disable AIRI account-backed provider configuration; use your own provider API key.
+       await cardStore.configureForAuthentication(false)
+     })
+@@ -99,6 +105,7 @@ async function loadStartup() {
      await startup.run('modelData', () => displayModelsStore.loadDisplayModelsFromIndexedDB())
      await startup.run('modelSelection', () => settingsStore.initializeStageModel())
      await startup.run('audio', () => settingsAudioDeviceStore.initialize())
@@ -551,19 +575,47 @@ index 66cc76f..6693637 100644
      console.error('Startup failed:', error)
 diff --git a/apps/stage-pocket/src/modules/crash-notes.ts b/apps/stage-pocket/src/modules/crash-notes.ts
 new file mode 100644
-index 0000000..3745120
+index 0000000..72ab8b9
 --- /dev/null
 +++ b/apps/stage-pocket/src/modules/crash-notes.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,107 @@
 +import type { Router } from 'vue-router'
 +
 +import { errorMessageFrom } from '@moeru/std'
 +import { getSpeechBusContext, speechOutputLevel } from '@proj-airi/stage-ui/services/speech/bus'
 +import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
++import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
++import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
++import { watch } from 'vue'
++import { toast } from 'vue-sonner'
 +
 +/** `CrashNotes` in MainActivity.kt. */
 +interface CrashNotesHost {
 +  note: (text: string) => void
++  /** True once, after the screen engine failed twice in a row and Android closed AIRI. */
++  takeCrashLoop: () => boolean
++}
++
++/** The character that every install has, Hiyori (Pro). */
++const BUILT_IN_CHARACTER = 'preset-live2d-1'
++
++function crashNotesHost() {
++  return (window as Window & { AiriCrashNotes?: CrashNotesHost }).AiriCrashNotes
++}
++
++/**
++ * A character can crash the screen engine each time the home screen shows it, and the choice survives a restart. After
++ * two crashes in a row, this goes back to the built-in character, so AIRI opens again. Call it once the characters are
++ * loaded and before the chosen one draws.
++ */
++export async function recoverFromCrashLoop() {
++  if (!crashNotesHost()?.takeCrashLoop())
++    return
++  const cards = useAiriCardStore()
++  if (useSettingsStageModel().stageModelSelected === BUILT_IN_CHARACTER)
++    return
++  if (await cards.setActiveCardDefaultAvatarModel(BUILT_IN_CHARACTER))
++    toast.info('The screen crashed twice in a row, so AIRI switched back to Hiyori. Your other characters are still there.', { duration: 15_000 })
 +}
 +
 +/**
@@ -571,7 +623,7 @@ index 0000000..3745120
 + * engine (WebView). The notes hold event names and numbers, never text from a chat.
 + */
 +export function installCrashNotes(router: Router) {
-+  const host = (window as Window & { AiriCrashNotes?: CrashNotesHost }).AiriCrashNotes
++  const host = crashNotesHost()
 +  if (!host)
 +    return
 +
@@ -582,6 +634,16 @@ index 0000000..3745120
 +  }
 +
 +  note(`screen started ${window.innerWidth}x${window.innerHeight}`)
++
++  // Which character is on screen. The ids are preset names or random ones.
++  const stageModel = useSettingsStageModel()
++  watch(() => {
++    const id = stageModel.stageModelSelectedDisplayModel?.id
++    return id && `${stageModel.stageModelRenderer} ${id}`
++  }, (character) => {
++    if (character)
++      note(`character ${character}`)
++  }, { immediate: true })
 +
 +  const chat = useChatStore()
 +  chat.onBeforeSend(async () => note('message sent'))
@@ -617,7 +679,11 @@ index 0000000..3745120
 +  document.addEventListener('webglcontextlost', () => note('graphics context lost'), true)
 +  document.addEventListener('webglcontextrestored', () => note('graphics context restored'), true)
 +
-+  window.addEventListener('error', event => note(`error: ${event.message}`))
++  window.addEventListener('error', (event) => {
++    // Chromium reports this harmless one on most page changes, and it pushed older events out of the crash box.
++    if (!event.message.startsWith('ResizeObserver loop'))
++      note(`error: ${event.message}`)
++  })
 +  window.addEventListener('unhandledrejection', event => note(`rejected: ${errorMessageFrom(event.reason) ?? 'unknown'}`))
 +}
 diff --git a/apps/stage-pocket/src/modules/device-speech.ts b/apps/stage-pocket/src/modules/device-speech.ts
@@ -1109,6 +1175,94 @@ index bcc10ac..fbf24f8 100644
  toaster:
    pwaUpdateReady:
      message: New version ready, reload now?
+diff --git a/packages/model-driver-lipsync/package.json b/packages/model-driver-lipsync/package.json
+index 5d4caea..3e10da0 100644
+--- a/packages/model-driver-lipsync/package.json
++++ b/packages/model-driver-lipsync/package.json
+@@ -5,10 +5,12 @@
+   "private": true,
+   "exports": {
+     ".": "./src/index.ts",
++    "./analyser": "./src/analyser.ts",
+     "./live2d": "./src/live2d/index.ts",
+     "./runtime/wlipsync": "./src/runtime/wlipsync/index.ts",
+     "./shared/wlipsync": "./src/shared/wlipsync/index.ts",
+-    "./shared/wlipsync/profile.json": "./src/shared/wlipsync/profile.json"
++    "./shared/wlipsync/profile.json": "./src/shared/wlipsync/profile.json",
++    "./vowel-source": "./src/vowel-source.ts"
+   },
+   "scripts": {
+     "test:run": "vitest run --config vitest.config.ts",
+diff --git a/packages/model-driver-lipsync/src/analyser.ts b/packages/model-driver-lipsync/src/analyser.ts
+new file mode 100644
+index 0000000..cd93b3f
+--- /dev/null
++++ b/packages/model-driver-lipsync/src/analyser.ts
+@@ -0,0 +1,32 @@
++// Android uses these built-in nodes in place of the wLipSync AudioWorklet, which runs WebAssembly on the audio thread.
++// On a Huawei phone, AIRI's screen engine (WebView 114) crashed in chats, and on the home screen after a character
++// change. A 3D character loads that worklet as soon as it shows.
++//
++// This module must not import `wlipsync`, which needs Web Audio as soon as it loads.
++
++/** How far the mouth opens (0 to `cap`), from loudness alone. */
++export function createAnalyserLipSync(context: AudioContext, cap = 0.7) {
++  const node = context.createAnalyser()
++  node.fftSize = 1024
++  const samples = new Float32Array(node.fftSize)
++  // The loudest recent sound, so a quiet voice moves the mouth as much as a loud one.
++  let peak = 0
++  let open = 0
++  let last = performance.now()
++
++  return {
++    node,
++    getMouthOpen() {
++      const now = performance.now()
++      const elapsed = Math.min(now - last, 100)
++      last = now
++      node.getFloatTimeDomainData(samples)
++      const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length)
++      // The peak halves in 2 seconds. Its floor keeps quiet noise from opening the mouth.
++      peak = Math.max(rms, peak * 0.5 ** (elapsed / 2000), 0.05)
++      const target = rms < 0.01 ? 0 : cap * Math.min(1, 1.5 * rms / peak)
++      open += (target - open) * Math.min(1, elapsed / 60)
++      return open
++    },
++  }
++}
+diff --git a/packages/model-driver-lipsync/src/vowel-source.ts b/packages/model-driver-lipsync/src/vowel-source.ts
+new file mode 100644
+index 0000000..1650436
+--- /dev/null
++++ b/packages/model-driver-lipsync/src/vowel-source.ts
+@@ -0,0 +1,26 @@
++import type { Profile } from './shared/wlipsync'
++import type { WLipSyncFrame } from './shared/wlipsync/vowel-driver'
++
++import { createAnalyserLipSync } from './analyser'
++import { createWLipSyncNode } from './runtime/wlipsync'
++import { wlipsyncProfile } from './shared/wlipsync'
++
++/** What moves the mouth of VRM and MMD characters. Speech goes into `node`, and `read` returns the latest frame. */
++export interface VowelSource {
++  node: AudioNode
++  read: () => WLipSyncFrame
++}
++
++/**
++ * Creates the wLipSync worklet, or with `analyser` a loudness reader from built-in nodes (see `./analyser`). Loudness
++ * cannot tell vowels apart, so the analyser opens the mouth on "A" only.
++ */
++export async function createVowelSource(context: AudioContext, analyser: boolean): Promise<VowelSource> {
++  if (analyser) {
++    const { node, getMouthOpen } = createAnalyserLipSync(context, 1)
++    return { node, read: () => ({ volume: getMouthOpen(), weights: { A: 1 } }) }
++  }
++
++  const node = await createWLipSyncNode(context, wlipsyncProfile as Profile)
++  return { node, read: () => node }
++}
 diff --git a/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts b/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts
 new file mode 100644
 index 0000000..0e5f25c
@@ -1373,12 +1527,271 @@ index 0000000..f266cbb
 +    stageTransition:
 +      name: slide
 +  </route>
+diff --git a/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts b/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
+index 57e0c3d..9b604aa 100644
+--- a/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
++++ b/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
+@@ -1,15 +1,16 @@
+-import type { Profile, WLipSyncAudioNode, WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { VowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
+ import type { Ref } from 'vue'
+ 
+ import type { VowelSlot } from '../../constants/morphs'
+ import type { MorphController } from './morph'
+ 
+-import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import {
+   createWLipSyncVowelDriver,
+   WLIP_SYNC_VOWELS,
+-  wlipsyncProfile,
+ } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import { createVowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
++import { isStageCapacitor } from '@proj-airi/stage-shared'
+ import { shallowRef, watch } from 'vue'
+ 
+ const MMD_SLOT_BY_VOWEL: Record<WLipSyncVowel, VowelSlot> = {
+@@ -31,30 +32,31 @@ export function useMMDLipSync(
+   audioContext: Readonly<Ref<AudioContext | undefined>>,
+   connectSpeech: Readonly<Ref<((node: AudioNode) => () => void) | undefined>>,
+ ) {
+-  const lipSyncNode = shallowRef<WLipSyncAudioNode>()
++  const lipSyncSource = shallowRef<VowelSource>()
+   const vowelDriver = createWLipSyncVowelDriver()
+ 
+   watch(audioContext, (context, _, onCleanup) => {
+-    lipSyncNode.value = undefined
++    lipSyncSource.value = undefined
+     vowelDriver.reset()
+     if (!context)
+       return
+ 
+     let active = true
+-    let createdNode: undefined | WLipSyncAudioNode
++    let createdNode: undefined | AudioNode
+     onCleanup(() => {
+       active = false
+       createdNode?.disconnect()
+     })
+ 
+-    void createWLipSyncNode(context, wlipsyncProfile as Profile)
+-      .then((node) => {
+-        createdNode = node
++    // Android's screen engine crashed with the wLipSync worklet, so it reads loudness there instead.
++    void createVowelSource(context, isStageCapacitor())
++      .then((source) => {
++        createdNode = source.node
+         if (!active) {
+-          node.disconnect()
++          source.node.disconnect()
+           return
+         }
+-        lipSyncNode.value = node
++        lipSyncSource.value = source
+       })
+       .catch((error) => {
+         if (active)
+@@ -62,12 +64,12 @@ export function useMMDLipSync(
+       })
+   }, { immediate: true })
+ 
+-  watch([lipSyncNode, connectSpeech], ([node, connect], _, onCleanup) => {
+-    if (!node || !connect)
++  watch([lipSyncSource, connectSpeech], ([source, connect], _, onCleanup) => {
++    if (!source || !connect)
+       return
+ 
+     try {
+-      onCleanup(connect(node))
++      onCleanup(connect(source.node))
+     }
+     catch (error) {
+       console.error('[stage-ui-mmd] Failed to connect the MMD lip-sync node.', error)
+@@ -75,11 +77,11 @@ export function useMMDLipSync(
+   }, { immediate: true })
+ 
+   function update(morphs: MorphController | undefined, delta = 0.016) {
+-    const node = lipSyncNode.value
+-    if (!morphs || !node)
++    const source = lipSyncSource.value
++    if (!morphs || !source)
+       return
+ 
+-    const weights = vowelDriver.update(node, delta)
++    const weights = vowelDriver.update(source.read(), delta)
+     for (const vowel of WLIP_SYNC_VOWELS)
+       morphs.set(MMD_SLOT_BY_VOWEL[vowel], weights[vowel])
+   }
+diff --git a/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts b/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
+index 9f7dedf..41fe789 100644
+--- a/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
++++ b/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
+@@ -1,3 +1,4 @@
++import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import { describe, expect, it, vi } from 'vitest'
+ import { effectScope, nextTick, shallowRef } from 'vue'
+ 
+@@ -13,6 +14,12 @@ vi.mock('@proj-airi/model-driver-lipsync/runtime/wlipsync', () => ({
+   createWLipSyncNode: vi.fn(async () => lipSyncNode),
+ }))
+ 
++const environment = vi.hoisted(() => ({ capacitor: false }))
++
++vi.mock('@proj-airi/stage-shared', () => ({
++  isStageCapacitor: () => environment.capacitor,
++}))
++
+ describe('useVRMLipSync', () => {
+   it('does not clear visemes when lip sync never owned the mouth', () => {
+     const speechActive = shallowRef(false)
+@@ -75,4 +82,38 @@ describe('useVRMLipSync', () => {
+     scope.stop()
+     expect(secondDisconnect).toHaveBeenCalledOnce()
+   })
++
++  it('moves the mouth from loudness alone on Android, without the wLipSync worklet', async () => {
++    // ROOT CAUSE:
++    //
++    // A 3D character loaded the wLipSync AudioWorklet (WebAssembly on the audio thread) as soon as it showed.
++    // On a Huawei phone, the WebView renderer crashed after a character change, and the worklet is the suspect.
++    //
++    // We fixed this by reading loudness from an AnalyserNode on Android.
++    environment.capacitor = true
++    vi.mocked(createWLipSyncNode).mockClear()
++    const analyser = {
++      fftSize: 0,
++      getFloatTimeDomainData: (samples: Float32Array) => samples.fill(0.5),
++      disconnect: vi.fn(),
++    }
++    // eslint-disable-next-line slop/no-chained-type-assertions
++    const context = { createAnalyser: () => analyser } as unknown as AudioContext
++    const connect = vi.fn(() => () => {})
++    const setValue = vi.fn()
++    const scope = effectScope()
++    const lipSync = scope.run(() => useVRMLipSync(shallowRef(context), shallowRef(connect), shallowRef(true)))!
++    // eslint-disable-next-line slop/no-chained-type-assertions
++    const vrm = { expressionManager: { setValue } } as unknown as Parameters<typeof lipSync.update>[0]
++
++    await vi.waitFor(() => {
++      lipSync.update(vrm, 0.016)
++      expect(lipSync.isLipSyncActive.value).toBe(true)
++    })
++
++    expect(connect).toHaveBeenCalledWith(analyser)
++    expect(createWLipSyncNode).not.toHaveBeenCalled()
++    scope.stop()
++    environment.capacitor = false
++  })
+ })
+diff --git a/packages/stage-ui-three/src/composables/vrm/lip-sync.ts b/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
+index 310ab18..1a124f7 100644
+--- a/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
++++ b/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
+@@ -1,13 +1,14 @@
+ import type { VRMCore } from '@pixiv/three-vrm-core'
+-import type { Profile, WLipSyncAudioNode, WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { VowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
+ import type { Ref } from 'vue'
+ 
+-import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import {
+   createWLipSyncVowelDriver,
+   WLIP_SYNC_VOWELS,
+-  wlipsyncProfile,
+ } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import { createVowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
++import { isStageCapacitor } from '@proj-airi/stage-shared'
+ import { ref, shallowRef, watch } from 'vue'
+ 
+ const VRM_EXPRESSION_BY_VOWEL: Record<WLipSyncVowel, string> = {
+@@ -30,32 +31,33 @@ export function useVRMLipSync(
+   speechActive: Readonly<Ref<boolean | undefined>>,
+ ) {
+   const isLipSyncActive = ref(false)
+-  const lipSyncNode = shallowRef<WLipSyncAudioNode>()
++  const lipSyncSource = shallowRef<VowelSource>()
+   const ownsVisemes = ref(false)
+   const vowelDriver = createWLipSyncVowelDriver()
+ 
+   watch(audioContext, (context, _, onCleanup) => {
+-    lipSyncNode.value = undefined
++    lipSyncSource.value = undefined
+     vowelDriver.reset()
+     isLipSyncActive.value = false
+     if (!context)
+       return
+ 
+     let active = true
+-    let createdNode: undefined | WLipSyncAudioNode
++    let createdNode: undefined | AudioNode
+     onCleanup(() => {
+       active = false
+       createdNode?.disconnect()
+     })
+ 
+-    void createWLipSyncNode(context, wlipsyncProfile as Profile)
+-      .then((node) => {
+-        createdNode = node
++    // Android's screen engine crashed with the wLipSync worklet, so it reads loudness there instead.
++    void createVowelSource(context, isStageCapacitor())
++      .then((source) => {
++        createdNode = source.node
+         if (!active) {
+-          node.disconnect()
++          source.node.disconnect()
+           return
+         }
+-        lipSyncNode.value = node
++        lipSyncSource.value = source
+       })
+       .catch((error) => {
+         if (active)
+@@ -63,12 +65,12 @@ export function useVRMLipSync(
+       })
+   }, { immediate: true })
+ 
+-  watch([lipSyncNode, connectSpeech], ([node, connect], _, onCleanup) => {
+-    if (!node || !connect)
++  watch([lipSyncSource, connectSpeech], ([source, connect], _, onCleanup) => {
++    if (!source || !connect)
+       return
+ 
+     try {
+-      onCleanup(connect(node))
++      onCleanup(connect(source.node))
+     }
+     catch (error) {
+       console.error('[stage-ui-three] Failed to connect the VRM lip-sync node.', error)
+@@ -93,8 +95,8 @@ export function useVRMLipSync(
+     if (!vrm?.expressionManager)
+       return
+ 
+-    const node = lipSyncNode.value
+-    if (!node || speechActive.value === false) {
++    const source = lipSyncSource.value
++    if (!source || speechActive.value === false) {
+       isLipSyncActive.value = false
+       vowelDriver.reset()
+       releaseVisemes(vrm)
+@@ -102,7 +104,7 @@ export function useVRMLipSync(
+     }
+ 
+     ownsVisemes.value = true
+-    const weights = vowelDriver.update(node, delta)
++    const weights = vowelDriver.update(source.read(), delta)
+     let hasActiveVisemes = false
+     for (const vowel of WLIP_SYNC_VOWELS) {
+       const weight = weights[vowel]
 diff --git a/packages/stage-ui/src/components/scenes/Stage.vue b/packages/stage-ui/src/components/scenes/Stage.vue
-index 1146e6a..ea8e5ff 100644
+index 1146e6a..272ca82 100644
 --- a/packages/stage-ui/src/components/scenes/Stage.vue
 +++ b/packages/stage-ui/src/components/scenes/Stage.vue
-@@ -12,7 +12,7 @@ import { BrowserPlayback } from '@proj-airi/audio/browser'
+@@ -10,9 +10,10 @@ import { defineInvokeHandler } from '@moeru/eventa'
+ import { errorMessageFrom, sleep } from '@moeru/std'
+ import { BrowserPlayback } from '@proj-airi/audio/browser'
  import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
++import { createAnalyserLipSync } from '@proj-airi/model-driver-lipsync/analyser'
  import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
  import { normalizeActPayload, Playback, tokenAct } from '@proj-airi/pipelines-audio'
 -import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
@@ -1386,14 +1799,6 @@ index 1146e6a..ea8e5ff 100644
  import { createLive2D, Live2DScene, useLive2dParams, useSettingsLive2d } from '@proj-airi/stage-ui-live2d'
  import { MMDScene } from '@proj-airi/stage-ui-mmd'
  import { SpineScene } from '@proj-airi/stage-ui-spine'
-@@ -39,6 +39,7 @@ import { Emotion, EMOTION_EmotionMotionName_value, EMOTION_VRMExpressionName_val
- import { useLive2DStageMotionMagic } from '../../features/motions/live2d/use-live2d-stage-motion-magic'
- import { createAvatarTouchAggregator } from '../../libs/avatar-touch/notify'
- import { syncedRoles, usePiniaSynced } from '../../libs/pinia/synced-context'
-+import { createAnalyserLipSync } from '../../libs/speech/analyser-meter'
- import { getSpeechBusContext, speechOutputGetPlaybackState, speechOutputPlaybackStateChangedEvent } from '../../services/speech/bus'
- import { useLlmStreamingControlStore } from '../../stores/ai/chat-llm/streaming-control'
- import { useAudioContext, useSpeakingStore } from '../../stores/audio'
 @@ -220,7 +221,7 @@ viewUpdateCleanups.push(live2dStore.onShouldUpdateView(async () => {
  const audioAnalyser = ref<AnalyserNode>()
  const lipSyncStarted = ref(false)
@@ -1416,14 +1821,14 @@ index 1146e6a..ea8e5ff 100644
      await audioContext.resume()
 diff --git a/packages/stage-ui/src/libs/speech/analyser-meter.ts b/packages/stage-ui/src/libs/speech/analyser-meter.ts
 new file mode 100644
-index 0000000..0afbf17
+index 0000000..813ee87
 --- /dev/null
 +++ b/packages/stage-ui/src/libs/speech/analyser-meter.ts
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,19 @@
 +import { levelOf } from '@proj-airi/pipelines-audio'
 +
-+// Android uses these built-in nodes in place of two AudioWorklets: wLipSync (WebAssembly on the audio thread) and a
-+// capture tap made for every spoken reply. AIRI's screen engine (WebView 114) crashed during chats.
++// Android uses this built-in node in place of a capture tap (an AudioWorklet) made for every spoken reply. AIRI's screen
++// engine (WebView 114) crashed during chats. Lip sync avoids worklets too, see model-driver-lipsync/src/analyser.ts.
 +
 +/** The level of the latest samples of the speech that reaches `node`, on the scale of `levelOf`. */
 +export function createAnalyserMeter(context: AudioContext) {
@@ -1436,33 +1841,6 @@ index 0000000..0afbf17
 +    level() {
 +      node.getFloatTimeDomainData(samples)
 +      return levelOf([samples])
-+    },
-+  }
-+}
-+
-+/** How far the mouth opens (0 to `cap`), from loudness alone. Live2D reads nothing else from the lip sync. */
-+export function createAnalyserLipSync(context: AudioContext, cap = 0.7) {
-+  const node = context.createAnalyser()
-+  node.fftSize = 1024
-+  const samples = new Float32Array(node.fftSize)
-+  // The loudest recent sound, so a quiet voice moves the mouth as much as a loud one.
-+  let peak = 0
-+  let open = 0
-+  let last = performance.now()
-+
-+  return {
-+    node,
-+    getMouthOpen() {
-+      const now = performance.now()
-+      const elapsed = Math.min(now - last, 100)
-+      last = now
-+      node.getFloatTimeDomainData(samples)
-+      const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length)
-+      // The peak halves in 2 seconds. Its floor keeps quiet noise from opening the mouth.
-+      peak = Math.max(rms, peak * 0.5 ** (elapsed / 2000), 0.05)
-+      const target = rms < 0.01 ? 0 : cap * Math.min(1, 1.5 * rms / peak)
-+      open += (target - open) * Math.min(1, elapsed / 60)
-+      return open
 +    },
 +  }
 +}
