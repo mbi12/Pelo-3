@@ -110,7 +110,7 @@ private const val AWAY_MS = 15 * 60_000L
 
 class MainActivity : ComponentActivity() {
     private var request by mutableStateOf<Request?>(null)
-    /** A crash a previous launch left in [CRASH_LOG]; this launch shows it in safe mode instead of [Root]. */
+    /** A crash a previous launch left in startup-crash.log; this launch shows it in safe mode instead of [Root]. */
     private var startupCrash by mutableStateOf<String?>(null)
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
