@@ -84,21 +84,21 @@ object Notify {
 
     private const val PROGRESS = "droid.progress"
 
-    fun cancel(ctx: Context, conv: String, id: String) = ctx.getSystemService(NotificationManager::class.java).cancel(nid(conv, id))
+    fun cancel(ctx: Context, conv: String, id: String) = (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(nid(conv, id))
 
     /**
      * Chat [conv]'s run ended: a notification of its that shows progress is over too (one left at "3 of 10" stayed
      * on after its run). Its other notifications stay: the agent posted them to last.
      */
     fun endProgress(ctx: Context, conv: String) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.activeNotifications.filter { it.notification.extras.getString(CONV) == conv && it.notification.extras.getBoolean(PROGRESS) }
             .forEach { nm.cancel(it.id) }
     }
 
     /** A chat was deleted: its notifications go, and so do those it set for later, and the files they kept. */
     fun forget(ctx: Context, conv: String) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.activeNotifications.filter { it.notification.extras.getString(CONV) == conv }.forEach { nm.cancel(it.id) }
         Later.dropChat(ctx, conv)
         File(ctx.filesDir, "notes/$conv").deleteRecursively()
@@ -121,7 +121,7 @@ object Notify {
         val app = ctx.applicationContext as DroidApp
         val c = app.store.get(conv) ?: return
         val id = o.optString("id")
-        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         channels(ctx, nm)
         // Android won't show it: the agent hears so with the owner's next message, rather than count on it
         if (!nm.areNotificationsEnabled()) app.runner.tell(conv, "Your notification \u201c${o.optString("title").take(60)}\u201d wasn't shown: " +
@@ -256,7 +256,7 @@ object Notify {
      * command waiting on the same id later must not hear so).
      */
     private fun sent(ctx: Context, conv: String, id: String, typed: String, ongoing: Boolean) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val n = nm.activeNotifications.firstOrNull { it.id == nid(conv, id) }?.notification ?: return cancel(ctx, conv, id)
         val before = if (ongoing) n.extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY).orEmpty() else emptyArray()
         val b = Notification.Builder.recoverBuilder(ctx, n).setRemoteInputHistory(arrayOf<CharSequence>(typed) + before).setOnlyAlertOnce(true)

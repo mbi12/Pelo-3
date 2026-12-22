@@ -23,7 +23,7 @@ class VoiceMatch(ctx: Context) {
     val model: File = ctx.filesDir.resolve("speaker/$MODEL")
     private val printFile = ctx.filesDir.resolve("voiceprint.txt")
     private val sp = ctx.getSharedPreferences("voice_match", 0)
-    private val keyguard = ctx.getSystemService(KeyguardManager::class.java)
+    private val keyguard = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val lock = Any()
     private var extractor: SpeakerEmbeddingExtractor? = null
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "voice-match").apply { isDaemon = true } }

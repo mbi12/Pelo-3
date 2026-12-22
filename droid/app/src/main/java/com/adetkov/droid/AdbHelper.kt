@@ -198,7 +198,7 @@ class AdbHelper(private val app: Context) {
     /** The Wi-Fi network, also under a VPN (the active network would be the VPN). */
     @Suppress("DEPRECATION")
     private fun wifi(): Network? {
-        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         return cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
     }
 

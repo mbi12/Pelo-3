@@ -59,7 +59,7 @@ object FloatPage {
         if (shown?.page == conv to pageId) return  // it follows its chat, so it is updated in place already
         hide()
         val app = ctx.applicationContext
-        val wm = app.getSystemService(WindowManager::class.java)
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

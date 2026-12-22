@@ -70,7 +70,7 @@ object Later {
         val list = load(ctx)
         val gone = list.filter { it.optString("conv") == conv && it.has("note") && JSONObject(it.optString("note")).optString("id") == noteId }
         if (gone.isEmpty()) return
-        gone.forEach { ctx.getSystemService(AlarmManager::class.java).cancel(intent(ctx, it.optString("id"))) }
+        gone.forEach { (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(intent(ctx, it.optString("id"))) }
         save(ctx, list - gone.toSet())
     }
 
@@ -80,7 +80,7 @@ object Later {
         val list = load(ctx)
         val gone = list.filter { it.optString("conv") == conv }
         if (gone.isEmpty()) return
-        gone.forEach { ctx.getSystemService(AlarmManager::class.java).cancel(intent(ctx, it.optString("id"))) }
+        gone.forEach { (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(intent(ctx, it.optString("id"))) }
         save(ctx, list - gone.toSet())
     }
 
@@ -97,7 +97,7 @@ object Later {
         val list = load(ctx)
         val o = list.firstOrNull { it.optString("id") == id } ?: return null
         val was = pending.value.firstOrNull { it.id == id }
-        ctx.getSystemService(AlarmManager::class.java).cancel(intent(ctx, id))
+        (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(intent(ctx, id))
         save(ctx, list - o)
         return was
     }
@@ -127,7 +127,7 @@ object Later {
 
     /** Sets [o]'s alarm; false if Android won't (too many of the app's, or exact alarms taken away meanwhile). */
     private fun arm(ctx: Context, o: JSONObject): Boolean {
-        val am = ctx.getSystemService(AlarmManager::class.java)
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = intent(ctx, o.optString("id"))
         val at = o.optLong("at").coerceAtLeast(System.currentTimeMillis() + 1000)
         // Exact when Droid may set exact alarms (see allowExact); otherwise Android may delay it a little.
@@ -154,7 +154,7 @@ object Later {
         // Android 11 (API 30, the P40) has no exact-alarm control at all: nothing to grant, and the
         // canScheduleExactAlarms method does not exist there.
         if (android.os.Build.VERSION.SDK_INT < 31) { hasExact = true; return }
-        val am = ctx.getSystemService(AlarmManager::class.java)
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (!am.canScheduleExactAlarms()) {
             try { (ctx.applicationContext as DroidApp).host.exec("appops set ${ctx.packageName} SCHEDULE_EXACT_ALARM allow").run { outputStream.close(); waitFor() } }
             catch (e: Exception) { Log.w("Droid", "exact alarms: ${e.message}") }

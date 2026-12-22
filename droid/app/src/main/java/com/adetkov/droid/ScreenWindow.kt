@@ -67,7 +67,7 @@ fun ScreenWindow(frame: ImageBitmap, width: Dp, modifier: Modifier = Modifier, o
 fun rememberDisplaySize(): androidx.compose.ui.geometry.Size {
     val ctx = LocalContext.current
     return remember {
-        val b = ctx.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val b = (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).maximumWindowMetrics.bounds
         androidx.compose.ui.geometry.Size(minOf(b.width(), b.height()).coerceAtLeast(1).toFloat(), maxOf(b.width(), b.height()).coerceAtLeast(1).toFloat())
     }
 }

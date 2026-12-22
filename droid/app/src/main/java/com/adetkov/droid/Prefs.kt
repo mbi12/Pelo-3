@@ -53,7 +53,7 @@ class Prefs(private val ctx: Context) {
     }
     fun setTheme(v: ThemeMode) { theme.value = v; sp.edit { putString("theme", v.name) }; applyTheme() }
     /** Tells Android too, so its splash and window behind Droid match from the first frame. */
-    fun applyTheme() = ctx.getSystemService(UiModeManager::class.java).setApplicationNightMode(when (theme.value) {
+    fun applyTheme() = (ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).setApplicationNightMode(when (theme.value) {
         ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO; ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO; ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
     })
     fun setEngine(v: Engine) { engine.value = v; sp.edit { putString("engine", v.id) } }

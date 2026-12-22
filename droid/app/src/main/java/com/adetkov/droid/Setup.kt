@@ -541,7 +541,7 @@ class Setup(private val app: DroidApp) {
         "settings put secure $SCREENSHOTS $it && settings put secure $SCREEN_TEXT $it"
     }
 
-    private fun roleHeld() = app.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    private fun roleHeld() = (app.getSystemService(Context.ROLE_SERVICE) as RoleManager).isRoleHeld(RoleManager.ROLE_ASSISTANT)
     private fun serviceActive() = VoiceInteractionService.isActiveService(app, ComponentName(app, AssistService::class.java))
 
     /**
@@ -590,8 +590,8 @@ class Setup(private val app: DroidApp) {
             }
         }
         val droid = listOf(
-            "Battery use" to if (app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)) "unrestricted" else "optimized",
-            "Notifications" to if (app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) "on" else "off",
+            "Battery use" to if ((app.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(app.packageName)) "unrestricted" else "optimized",
+            "Notifications" to if ((app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()) "on" else "off",
         )
         return diagnosticsReport(Updates.version(app), phoneFacts(props) + droid, setupFacts(s, versions))
     }
@@ -899,7 +899,7 @@ internal fun resolvConf(network: List<InetAddress>, fallback: String): String =
 
 /** The DNS servers of the network the phone uses now (under a VPN, the VPN's). */
 fun networkDns(ctx: Context): List<InetAddress> {
-    val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     return cm.activeNetwork?.let { cm.getLinkProperties(it)?.dnsServers }.orEmpty()
 }
 

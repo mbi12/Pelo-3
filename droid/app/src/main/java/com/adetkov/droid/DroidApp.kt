@@ -38,12 +38,15 @@ class DroidApp : Application() {
     fun isVisible(id: String) = resumed && openChat == id
 
     /**
-     * First thing in [onCreate]: a fatal (main-thread) crash writes its stack trace to [crashLog] before the process
-     * dies, so the next launch can say what stopped it. Without this, a launch crash on a phone with no `adb` is
-     * invisible. Only main-thread crashes are recorded; background ones are logged by [keepGoingOnBackgroundErrors].
+     * First thing in [onCreate]: one handler for both kinds of uncaught error. A fatal (main-thread) crash writes
+     * its stack trace to `startup-crash.log` before the process dies, so the next launch can say what stopped it
+     * (without this, a launch crash on a phone with no `adb` is invisible); then it goes on to the fatal handler as
+     * before. A bug in background work (a reader, a writer, a picture saved, an executor's task) is only logged,
+     * never the end of the app: an uncaught exception on any other thread would otherwise kill the process, and with
+     * it every chat's run (the agent going on without the app, its chat "Interrupted").
      */
-    private fun recordStartupCrashes() {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
+    private fun installErrorHandlers() {
+        val fatal = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             if (t === Looper.getMainLooper().thread) {
                 runCatching {
@@ -51,29 +54,17 @@ class DroidApp : Application() {
                     java.io.File(filesDir, CRASH_LOG).writeText(
                         "${java.util.Date()}\n${e.javaClass.name}: ${e.message}\n$frames")
                 }
+                fatal?.uncaughtException(t, e)
+            } else {
+                android.util.Log.e("Droid", "background error on ${t.name}", e)
             }
-            previous?.uncaughtException(t, e)
-        }
-    }
-
-    /**
-     * A bug in background work (a reader, a writer, a picture saved, an executor's task) is logged, never the end of the
-     * app: an uncaught exception on any thread but the main one would otherwise kill the process, and with it every
-     * chat's run (the agent going on without the app, its chat "Interrupted"). The main thread's still end it: the
-     * screen can't go on safely after one.
-     */
-    private fun keepGoingOnBackgroundErrors() {
-        val fatal = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            if (t === Looper.getMainLooper().thread) fatal?.uncaughtException(t, e)
-            else android.util.Log.e("Droid", "background error on ${t.name}", e)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        installErrorHandlers()
         Strings.app = this
-        keepGoingOnBackgroundErrors()
         prefs = Prefs(this).also { it.applyTheme() }
         store = Store(filesDir.resolve("conversations.json"))
         adb = AdbHelper(this)

@@ -1,5 +1,7 @@
 package com.adetkov.droid
 
+import android.content.Context
+
 import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.app.KeyguardManager
@@ -172,7 +174,7 @@ class AssistActivity : ComponentActivity() {
 
     /** Runs [then] once the keyguard is gone (asking for the fingerprint or PIN if needed); [cancelled] otherwise. */
     fun unlocked(then: () -> Unit, cancelled: () -> Unit) {
-        val km = getSystemService(KeyguardManager::class.java)
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         val match = (application as DroidApp).voiceMatch
         if (!km.isKeyguardLocked) { match.resetIfUnlocked(); return then() }
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
@@ -182,7 +184,7 @@ class AssistActivity : ComponentActivity() {
         })
     }
 
-    val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    val locked get() = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
 }
 
 /**

@@ -108,7 +108,7 @@ fun WatchScreen(
     LaunchedEffect(Unit) { focus.clearFocus(); keyboard?.hide() }
     // The owner's own keyboard types on Droid's screen (which never shows one, see vd-start.sh).
     var sink by remember { mutableStateOf<KeySink?>(null) }
-    val imm = remember { view.context.getSystemService(InputMethodManager::class.java) }
+    val imm = remember { view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager }
     val typing = WindowInsets.isImeVisible && sink?.hasFocus() == true
     // by the window: the sink may be gone already
     fun hideKeys() { imm.hideSoftInputFromWindow(view.windowToken, 0); sink?.clearFocus() }

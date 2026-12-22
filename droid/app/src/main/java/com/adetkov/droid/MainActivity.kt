@@ -219,7 +219,7 @@ private class Snack(val text: String, val undo: (() -> Unit)? = null, val at: Lo
 private fun Root(request: Request?, modifier: Modifier) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as DroidApp
-    // A fatal crash on a previous launch (written by DroidApp.recordStartupCrashes): say what stopped it, once.
+    // (A fatal crash on a previous launch is shown in safe mode, in onCreate, before Root.)
     val scope = rememberCoroutineScope()
     val convs by app.store.convs.collectAsState()
     val homeOn by app.prefs.homePage.collectAsState()

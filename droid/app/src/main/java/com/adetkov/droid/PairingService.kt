@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
  */
 class PairingService : Service() {
     private val app get() = application as DroidApp
-    private val nm by lazy { getSystemService(NotificationManager::class.java) }
+    private val nm by lazy { getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
     private val main = Handler(Looper.getMainLooper())
     private var discovery: Discovery? = null
     /** Wireless debugging's own announcement, which says it's on where Android won't ([DevSettings]). */

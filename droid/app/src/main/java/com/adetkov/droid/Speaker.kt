@@ -26,7 +26,7 @@ class Speaker(private val ctx: Context, private val speech: Speech) {
         private set
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "tts").apply { isDaemon = true } }
-    private val audio = ctx.getSystemService(AudioManager::class.java)
+    private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val attrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     /** Ducks other audio while Droid speaks. */

@@ -54,7 +54,7 @@ internal fun foregroundServiceType(): Int =
     else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
 
 /** Removes the chat's "finished" notification (its answer, or the agent's own in its place). */
-fun clearDone(ctx: Context, convId: String) = ctx.getSystemService(NotificationManager::class.java).cancel(nid(convId) + 1)
+fun clearDone(ctx: Context, convId: String) = (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(nid(convId) + 1)
 
 /**
  * Deletes chat [convId] and all it left: its run and agent session (see [Runner.delete]), its app folder, its stills and the files its
@@ -92,7 +92,7 @@ fun retryTask(ctx: Context, convId: String) {
 
 /** Takes away the ongoing notifications of runs from a process before this one (Android removes only its foreground one). */
 fun clearRunNotifications(ctx: Context) {
-    val nm = ctx.getSystemService(NotificationManager::class.java)
+    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     nm.activeNotifications.filter { it.notification.channelId == CH_RUN }.forEach { nm.cancel(it.tag, it.id) }
 }
 
@@ -117,7 +117,7 @@ class AgentService : Service() {
     // Main thread, like onStartCommand, so the two never race.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val app get() = application as DroidApp
-    private val nm get() = getSystemService(NotificationManager::class.java)
+    private val nm get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private var loop: Job? = null
     private var fgId: String? = null
     private var lastStartId = 0

@@ -13,7 +13,7 @@ import java.net.NetworkInterface
  * Wi-Fi advertise the same names, so only services at one of this phone's own addresses count.
  */
 class Discovery(ctx: Context, private val type: String, private val onLost: () -> Unit = {}, private val onPort: (Int) -> Unit) {
-    private val nsd = ctx.getSystemService(NsdManager::class.java)
+    private val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
     // NsdManager still delivers callbacks ("unregistered") after stop(), so the executor can never be shut down.
     private val executor = java.util.concurrent.Executor { it.run() }
     private val callbacks = ArrayList<NsdManager.ServiceInfoCallback>()

@@ -247,7 +247,7 @@ class Voice(private val speech: Speech, private val audio: AudioManager) {
 fun rememberVoice(): Pair<Voice, Speaker> {
     val ctx = LocalContext.current
     val speech = (ctx.applicationContext as DroidApp).speech
-    val voice = remember { Voice(speech, ctx.getSystemService(AudioManager::class.java)) }
+    val voice = remember { Voice(speech, ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager) }
     val speaker = remember { Speaker(ctx, speech) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {

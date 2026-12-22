@@ -27,9 +27,14 @@ import java.util.Locale
 object Language {
     /** The languages Droid has (res/values-*, which the build lists in its locale config), with their [name]s, by name. */
     fun all(ctx: Context): List<Pair<Locale, String>> {
-        val list = LocaleConfig(ctx).supportedLocales ?: return listOf(Locale.ENGLISH to name(Locale.ENGLISH))
-        // (not Android's test languages, which debug builds have: English XA, AR XB)
-        return (0 until list.size()).map { list[it] }.filter { it.country !in setOf("XA", "XB") }.map { it to name(it) }
+        // LocaleConfig is Android 13+ (API 33); below it, the res/values-* folders are the list.
+        val locales = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val list = LocaleConfig(ctx).supportedLocales ?: return listOf(Locale.ENGLISH to name(Locale.ENGLISH))
+            (0 until list.size()).map { list[it] }.filter { it.country !in setOf("XA", "XB") }  // not Android's test languages (English XA, AR XB)
+        } else {
+            FALLBACK_LOCALES
+        }
+        return locales.map { it to name(it) }
             .sortedWith(compareBy(java.text.Collator.getInstance(Locale.ROOT)) { it.second })
     }
 
@@ -50,10 +55,26 @@ object Language {
      * language with a model of its own downloads it in Setup).
      */
     fun set(ctx: Context, l: Locale) {
-        ctx.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList(l)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            ctx.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList(l)
+        } else {
+            // No per-app locales before Android 13: retune the configuration (the activity recreates on it).
+            @Suppress("DEPRECATION")
+            ctx.resources.updateConfiguration(
+                android.content.res.Configuration(ctx.resources.configuration).apply { setLocale(l) },
+                ctx.resources.displayMetrics)
+            Locale.setDefault(l)
+        }
         (ctx.applicationContext as DroidApp).speech.release()
     }
 }
+
+/** The res/values-* folders, for phones below Android 13, which have no locale config to read. */
+private val FALLBACK_LOCALES = listOf(
+    Locale.ENGLISH, Locale.GERMAN, Locale("es"), Locale.FRENCH, Locale("hi"), Locale("in"), Locale.ITALIAN,
+    Locale.JAPANESE, Locale.KOREAN, Locale("nl"), Locale("pl"), Locale("pt"), Locale("ru"), Locale("uk"),
+    Locale("zh", "CN"),
+)
 
 /** The languages to pick from, each in its own words, the one Droid is in ticked. */
 @Composable

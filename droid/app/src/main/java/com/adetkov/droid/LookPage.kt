@@ -47,7 +47,7 @@ object LookPage {
     private fun show(app: DroidApp, conv: String, id: String, display: Int, html: String, base: String?, finish: (String?, List<String>) -> Unit) {
         val done = { error: String? -> finish(error, emptyList()) }
         hide(null)
-        val d = app.getSystemService(DisplayManager::class.java).getDisplay(display) ?: return done("Droid can't reach display $display")
+        val d = (app.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(display) ?: return done("Droid can't reach display $display")
         // A presentation, the window an app shows on another screen: Android hides every app's overlay while the phone
         // is locked, on every display, so a page drawn as one never showed once the owner's screen had locked (the
         // look said "no frame yet", or gave the picture before). An overlay only where a presentation can't be.
@@ -94,7 +94,7 @@ object LookPage {
                 presentation.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
                 presentation.show()
                 ({ presentation.dismiss() })
-            } else ctx.getSystemService(WindowManager::class.java).let { wm -> wm.addView(root, params); ({ wm.removeView(root) }) }
+            } else (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).let { wm -> wm.addView(root, params); ({ wm.removeView(root) }) }
         } catch (e: Exception) { return done("Droid can't draw on display $display: ${e.message}") }
         shown = Triple(id, root, close)
         var told = false

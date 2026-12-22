@@ -45,7 +45,7 @@ class HelperJob : JobService() {
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build())
                 .setBackoffCriteria(60_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .build()
-            ctx.getSystemService(JobScheduler::class.java).schedule(job)
+            (ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).schedule(job)
         }
     }
 }
