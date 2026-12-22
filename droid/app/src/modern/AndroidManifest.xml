@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Modern flavor overlay (minSdk 34, Android 14+). Merged over src/main/AndroidManifest.xml.
+     Both foreground services run as `specialUse` (Android 14+, API 34) with their subtype
+     properties. This lives here instead of the main manifest so the P40 flavor (Android 11/12,
+     where specialUse does not exist) gets a clean dataSync-only declaration from its own
+     overlay; manifest merging ORs foregroundServiceType values, so declaring specialUse in
+     the main manifest would leak the API-34 bit into the P40 build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <service
+            android:name=".AgentService"
+            android:foregroundServiceType="specialUse"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs a phone-agent task in Droid's Linux environment and streams its progress" />
+        </service>
+        <service
+            android:name=".PairingService"
+            android:foregroundServiceType="specialUse"
+            tools:node="merge">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Pairs the app with the phone's own Wireless debugging while the user has Settings' pairing dialog open" />
+        </service>
+    </application>
+
+</manifest>

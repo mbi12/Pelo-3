@@ -111,23 +111,16 @@
         <service
             android:name=".AssistRecognizer"
             android:exported="false" />
+        <!-- foregroundServiceType="specialUse" + subtype property live in the modern flavor
+             overlay: specialUse is Android 14+ (API 34) and must not leak into the P40 build,
+             where the p40 overlay declares dataSync instead. -->
         <service
             android:name=".AgentService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs a phone-agent task in Droid's Linux environment and streams its progress" />
-        </service>
+            android:exported="false" />
         <!-- Without root: listens for Settings' pairing dialog and asks for its code in a notification. -->
         <service
             android:name=".PairingService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Pairs the app with the phone's own Wireless debugging while the user has Settings' pairing dialog open" />
-        </service>
+            android:exported="false" />
         <service
             android:name=".HelperJob"
             android:exported="true"
