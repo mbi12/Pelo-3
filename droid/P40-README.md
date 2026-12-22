@@ -65,11 +65,17 @@ Output: `app/build/outputs/apk/p40/debug/app-p40-arm64-v8a-debug.apk`
   when both guarded permissions are absent) and moved the deprecation
   suppressions to function level.
 - **Built and tested (compile + unit tests), not yet run on a device:**
-  GitHub Actions run `51135693271` (`Build P40 APK`) reported
+  GitHub Actions run `51153971833` (`Build P40 APK`) reported
   `BUILD SUCCESSFUL` with `testP40DebugUnitTest` passing and `lintP40Debug`
   run; the resulting arm64-v8a APK was uploaded to Google Drive as
-  `droid-p40-arm64-v8a-debug.apk` (67 MB, anyone-with-the-link). The build
-  itself failed loudly if a bundled library required more than API 30.
+  `droid-p40-arm64-v8a-debug-fixed.apk` (67,118,756 bytes,
+  anyone-with-the-link). The build itself failed loudly if a bundled
+  library required more than API 30. The APK was verified byte-for-byte
+  off-device: valid zip/dex checksums, `resources.arsc` parses, binary
+  manifest is `com.adetkov.droid.p40` with minSdk/targetSdk 30, both
+  foreground services declare `dataSync` only (no API-34 `specialUse`
+  bit — an earlier build leaked it via manifest OR-merging), v1
+  `MANIFEST.MF` digests and the v2 chunked content digest both verify.
   "Runs flawlessly" is still **not** guaranteed — only that the install
   blockers and the known API 31+ crashes are addressed, and that it
   compiles and passes its unit tests. Install it, run through Setup
