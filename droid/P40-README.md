@@ -64,16 +64,17 @@ Output: `app/build/outputs/apk/p40/debug/app-p40-arm64-v8a-debug.apk`
   real P40-only bug the first pass introduced (an empty permission request
   when both guarded permissions are absent) and moved the deprecation
   suppressions to function level.
-- **Not built in this environment:** this sandbox has no JDK or Android SDK
-  and no access to `dl.google.com` / `services.gradle.org` (release assets
-  redirect to a blocked host, so the sherpa-onnx AAR could not even be
-  inspected here). No APK was produced and the P40 build has not been run on
-  a device, so "runs flawlessly" is **not** guaranteed — only that the
-  install blockers and the known API 31+ crashes are addressed. The build
-  itself will fail loudly if a bundled library requires more than API 30.
-  Build on a machine with the SDK installed, then install with `adb`, run
-  through Setup (Developer options → Wireless debugging), and try a task
-  before relying on it. Expect EMUI-specific quirks the upstream authors
-  never tested on a P40 — e.g. the hidden display runs as the shell user
-  through hidden APIs, and EMUI may not route the long-press-power assistant
-  to Droid (the in-app entry points work regardless).
+- **Built and tested (compile + unit tests), not yet run on a device:**
+  GitHub Actions run `51135693271` (`Build P40 APK`) reported
+  `BUILD SUCCESSFUL` with `testP40DebugUnitTest` passing and `lintP40Debug`
+  run; the resulting arm64-v8a APK was uploaded to Google Drive as
+  `droid-p40-arm64-v8a-debug.apk` (67 MB, anyone-with-the-link). The build
+  itself failed loudly if a bundled library required more than API 30.
+  "Runs flawlessly" is still **not** guaranteed — only that the install
+  blockers and the known API 31+ crashes are addressed, and that it
+  compiles and passes its unit tests. Install it, run through Setup
+  (Developer options → Wireless debugging), and try a task before relying
+  on it. Expect EMUI-specific quirks the upstream authors never tested on
+  a P40 — e.g. the hidden display runs as the shell user through hidden
+  APIs, and EMUI may not route the long-press-power assistant to Droid
+  (the in-app entry points work regardless).
