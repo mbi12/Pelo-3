@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P40 flavor overlay (minSdk 30, Android 11 / EMUI 11). Merged over src/main/AndroidManifest.xml.
+     Android 11 has no `specialUse` foreground-service type (Android 14+, API 34), so both foreground
+     services use `dataSync` here instead; the matching runtime type is chosen by foregroundServiceType()
+     in AgentService.kt, which returns dataSync for every P40 build. The specialUse subtype properties
+     are left in place: they are plain meta-data and are ignored on Android 11.
+     `dataExtractionRules` is Android 12+ (API 31) and is dropped, so nothing references an attribute
+     the P40's package manager does not know. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application tools:remove="android:dataExtractionRules">
+        <service
+            android:name=".AgentService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+        <service
+            android:name=".PairingService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+    </application>
+
+</manifest>
