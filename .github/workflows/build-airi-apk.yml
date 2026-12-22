@@ -1,0 +1,95 @@
+name: Build AIRI APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/fd26184c-pelo-3
+    paths:
+      - airi/**
+      - .github/workflows/build-airi-apk.yml
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Debug APK for Huawei P40
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read the upstream commit
+        id: upstream
+        run: echo "commit=$(cat airi/UPSTREAM_COMMIT)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out AIRI
+        uses: actions/checkout@v6
+        with:
+          repository: moeru-ai/airi
+          ref: ${{ steps.upstream.outputs.commit }}
+          path: airi-src
+
+      - name: Apply the custom changes
+        run: airi/apply.sh airi-src
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: airi-src/pnpm-lock.yaml
+
+      - name: Install Android build tools
+        run: sdkmanager "build-tools;36.1.0" "platforms;android-36"
+
+      # With the same key, a newer APK installs over the older one and keeps its data.
+      - name: Keep one debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: airi-debug-keystore
+
+      - name: Install dependencies
+        working-directory: airi-src
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        working-directory: airi-src
+        run: pnpm run build:packages
+
+      - name: Build the web app
+        working-directory: airi-src
+        run: pnpm -F @proj-airi/stage-pocket run build
+
+      - name: Sync Capacitor Android
+        working-directory: airi-src
+        run: pnpm -F @proj-airi/stage-pocket exec cap sync android
+
+      - name: Build the debug APK
+        working-directory: airi-src/apps/stage-pocket/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Check the APK
+        run: |
+          apk=airi-src/apps/stage-pocket/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep -q 'assets/public/webview-compat.js'
+          unzip -p "$apk" assets/public/index.html | grep -q 'src="/webview-compat.js"'
+          mv "$apk" AIRI-P40-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIRI-P40-debug-apk
+          path: AIRI-P40-debug.apk
+          if-no-files-found: error

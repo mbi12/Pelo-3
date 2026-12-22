@@ -1,0 +1,25 @@
+diff --git a/apps/stage-pocket/index.html b/apps/stage-pocket/index.html
+index bf2510937..6bce2c862 100644
+--- a/apps/stage-pocket/index.html
++++ b/apps/stage-pocket/index.html
+@@ -2,6 +2,8 @@
+ <html lang="en">
+   <head>
+     <meta charset="UTF-8" />
++    <!-- Loaded before the app modules: shims for older Huawei WebViews. -->
++    <script src="/webview-compat.js"></script>
+     <title>AIRI</title>
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
+diff --git a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+index a815c545f..40a54fbc6 100644
+--- a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
++++ b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import { ref } from 'vue'
+-import { FloatingCompanion } from '../../modules/floating-companion'
++import { FloatingCompanion } from '../../../modules/floating-companion'
+ const status = ref('')
+ const busy = ref(false)
+ async function allowOverlay() { busy.value = true; try { await FloatingCompanion.requestOverlayPermission(); status.value = 'Enable “Display over other apps” for AIRI in Android settings, then return here.' } catch { status.value = 'This feature is available in the Android app only.' } finally { busy.value = false } }
