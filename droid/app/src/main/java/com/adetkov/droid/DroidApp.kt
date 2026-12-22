@@ -67,14 +67,8 @@ class DroidApp : Application() {
         voiceMatch = VoiceMatch(this)
         // Voice match's misses start over at any unlock, not just one into Droid (this process lives on: the assistant
         // service is bound).
-        // RECEIVER_NOT_EXPORTED and the three-argument registerReceiver are Android 13+ (API 33); on the P40's
-        // Android 11 the two-argument form is the only one that exists, and a system broadcast needs no flag.
-        val unlockReceiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) = voiceMatch.resetIfUnlocked()
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33)
-            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT), RECEIVER_NOT_EXPORTED)
-        else @Suppress("DEPRECATION") registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        registerUnlockReceiver()
+        // (registerUnlockReceiver is below: the unlock broadcast needs no flag before Android 13.)
         clearRunNotifications(this)  // no run is up in a new process
         setup = Setup(this).also { it.refreshOnStart() }
         // What the agent asks of the app with its `droid` command: pages to put somewhere, wake-ups, notifications.
@@ -99,6 +93,18 @@ class DroidApp : Application() {
      * Says [text] out loud for the agent (`droid say`): Droid's own voice when it's set up and speaks the language, else
      * the phone's text-to-speech ([Speaker]), so it can talk to anyone. Main thread.
      */
+    // RECEIVER_NOT_EXPORTED and the three-argument registerReceiver are Android 13+ (API 33); on the P40's
+    // Android 11 the two-argument form is the only one that exists, and a system broadcast needs no flag.
+    @Suppress("DEPRECATION")
+    private fun registerUnlockReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) = voiceMatch.resetIfUnlocked()
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_USER_PRESENT), RECEIVER_NOT_EXPORTED)
+        else registerReceiver(receiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+    }
+
     private fun say(text: String) = voice.speak("say", text)  // (its voice is freed once unused a while: see Speech.used)
     private val voice by lazy { Speaker(this, speech) }
 

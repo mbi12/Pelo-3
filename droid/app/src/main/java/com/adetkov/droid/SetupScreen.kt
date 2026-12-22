@@ -231,9 +231,12 @@ private fun rememberWithPermissions(): (() -> Unit) -> Unit {
         after = then
         // POST_NOTIFICATIONS is a runtime permission only from Android 13 (API 33); on the P40's Android 11 it is
         // granted at install. ACCESS_LOCAL_NETWORK likewise only exists from Android 17 (API 37, already guarded).
-        permissions.launch(listOfNotNull(
+        // On the P40 both are absent, so there is nothing to ask: run straight on. (Launching an empty array
+        // into RequestMultiplePermissions is not a request at all.)
+        val wanted = listOfNotNull(
             android.Manifest.permission.POST_NOTIFICATIONS.takeIf { android.os.Build.VERSION.SDK_INT >= 33 },
-            AdbHelper.LOCAL_NETWORK.takeIf { android.os.Build.VERSION.SDK_INT >= 37 }).toTypedArray())
+            AdbHelper.LOCAL_NETWORK.takeIf { android.os.Build.VERSION.SDK_INT >= 37 })
+        if (wanted.isEmpty()) { after = null; then() } else permissions.launch(wanted.toTypedArray())
     }
 }
 

@@ -694,12 +694,13 @@ internal fun browsable(url: String): String? {
 }
 
 /** Whether [i] names Droid, or would open one of its screens. */
+@Suppress("DEPRECATION")
 private fun opensDroid(ctx: Context, i: Intent): Boolean {
     val own = ctx.packageName
     // ResolveInfoFlags is Android 13+ (API 33); on the P40's Android 11 the flags are a plain int.
     val resolved = if (android.os.Build.VERSION.SDK_INT >= 33)
         ctx.packageManager.resolveActivity(i, PackageManager.ResolveInfoFlags.of(0))
-    else @Suppress("DEPRECATION") ctx.packageManager.resolveActivity(i, 0)
+    else ctx.packageManager.resolveActivity(i, 0)
     return listOfNotNull(i, i.selector).any { it.component?.packageName == own || it.`package` == own } ||
         resolved?.activityInfo?.packageName == own
 }

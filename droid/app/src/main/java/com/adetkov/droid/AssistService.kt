@@ -62,12 +62,13 @@ private class AssistSession(ctx: Context) : VoiceInteractionSession(ctx) {
 
     /** Whether only the home screen is showing, from the apps Android lists as on screen (none listed: not known). */
     @android.annotation.SuppressLint("InlinedApi")  // Android 14 doesn't send the list: not known
+    @Suppress("DEPRECATION")
     private fun overHome(args: Bundle?): Boolean {
         // The typed Bundle.getParcelableArrayList(key, Class) overload is Android 13+ (API 33); the P40's Android 11
         // only has the untyped one, whose elements are cast below.
         val onScreen: List<ComponentName>? = if (android.os.Build.VERSION.SDK_INT >= 33)
             args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
-        else @Suppress("DEPRECATION") args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
+        else args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
             ?.filterIsInstance<ComponentName>()
         if (onScreen.isNullOrEmpty()) return false
         val home = context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
@@ -77,12 +78,13 @@ private class AssistSession(ctx: Context) : VoiceInteractionSession(ctx) {
 
     /** The name of the app on screen under the panel, from what Android lists as on screen (Android 15 and later); none over the home screen. */
     @android.annotation.SuppressLint("InlinedApi")
+    @Suppress("DEPRECATION")
     private fun appOver(args: Bundle?): String? {
         val home = context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
         // Typed overload is Android 13+ (API 33); see overHome for the Android 11 fallback.
         val onScreen: List<ComponentName>? = if (android.os.Build.VERSION.SDK_INT >= 33)
             args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
-        else @Suppress("DEPRECATION") args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
+        else args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
             ?.filterIsInstance<ComponentName>()
         val pkg = onScreen?.firstOrNull { it.packageName != home && it.packageName != context.packageName }?.packageName ?: return null
         return try { context.packageManager.let { it.getApplicationLabel(it.getApplicationInfo(pkg, 0)).toString() } } catch (_: Exception) { pkg }
