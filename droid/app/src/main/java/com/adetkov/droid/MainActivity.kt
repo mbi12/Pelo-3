@@ -53,10 +53,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -176,6 +178,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Reads (and deletes) the crash log a fatal launch crash left, so the dialog shows it once. Null if none. */
+private fun readStartupCrash(app: DroidApp): String? {
+    val file = java.io.File(app.filesDir, "startup-crash.log")
+    return runCatching { file.takeIf { it.isFile }?.readText()?.also { file.delete() } }.getOrNull()
+}
+
 private enum class Screen { CHAT, HISTORY, SETTINGS, ACCOUNT, KNOW, INSTRUCTIONS, VOICE_MATCH, SETUP, ABOUT, LICENSES }
 
 /** A word over the bottom of the screen that goes by itself, with [undo] when what was done can be taken back. */
@@ -185,6 +193,16 @@ private class Snack(val text: String, val undo: (() -> Unit)? = null, val at: Lo
 private fun Root(request: Request?, modifier: Modifier) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as DroidApp
+    // A fatal crash on a previous launch (written by DroidApp.recordStartupCrashes): say what stopped it, once.
+    var startupCrash by remember { mutableStateOf<String?>(readStartupCrash(app)) }
+    if (startupCrash != null) {
+        AlertDialog(
+            onDismissRequest = { startupCrash = null },
+            title = { Text(stringResource(R.string.startup_crash_title)) },
+            text = { Text(startupCrash!!) },
+            confirmButton = { TextButton(onClick = { startupCrash = null }) { Text(stringResource(R.string.startup_crash_dismiss)) } },
+        )
+    }
     val scope = rememberCoroutineScope()
     val convs by app.store.convs.collectAsState()
     val homeOn by app.prefs.homePage.collectAsState()

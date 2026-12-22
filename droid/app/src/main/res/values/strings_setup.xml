@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- A crash on a previous launch (DroidApp.recordStartupCrashes), shown once so a phone with no adb can say why it did not open. -->
+    <string name="startup_crash_title">Droid stopped last time</string>
+    <string name="startup_crash_dismiss">OK</string>
     <!-- Title of step 1 without root. Quotes Android's labels: Wireless debugging. -->
     <string name="setup_wireless_title">Wireless debugging</string>
 

@@ -38,6 +38,25 @@ class DroidApp : Application() {
     fun isVisible(id: String) = resumed && openChat == id
 
     /**
+     * First thing in [onCreate]: a fatal (main-thread) crash writes its stack trace to [crashLog] before the process
+     * dies, so the next launch can say what stopped it. Without this, a launch crash on a phone with no `adb` is
+     * invisible. Only main-thread crashes are recorded; background ones are logged by [keepGoingOnBackgroundErrors].
+     */
+    private fun recordStartupCrashes() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            if (t === Looper.getMainLooper().thread) {
+                runCatching {
+                    val frames = e.stackTrace.take(12).joinToString("\n") { "  at $it" }
+                    java.io.File(filesDir, CRASH_LOG).writeText(
+                        "${java.util.Date()}\n${e.javaClass.name}: ${e.message}\n$frames")
+                }
+            }
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    /**
      * A bug in background work (a reader, a writer, a picture saved, an executor's task) is logged, never the end of the
      * app: an uncaught exception on any thread but the main one would otherwise kill the process, and with it every
      * chat's run (the agent going on without the app, its chat "Interrupted"). The main thread's still end it: the
@@ -123,5 +142,6 @@ class DroidApp : Application() {
 
     private companion object {
         const val KEEP_VOICE_MATCH_MS = 5 * 60_000L
+        const val CRASH_LOG = "startup-crash.log"
     }
 }
