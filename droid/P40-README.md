@@ -12,7 +12,7 @@ Droid does — it lowers the floor and guards the newer APIs.
 
 | Area | Change |
 | --- | --- |
-| `app/build.gradle.kts` | New `p40` product flavor: `minSdk 30`, `targetSdk 30`, `versionName 0.11-p40`, `applicationIdSuffix .p40` (so it cannot clobber a modern install). The `modern` flavor keeps the upstream `minSdk 34 / targetSdk 37` configuration untouched. |
+| `app/build.gradle.kts` | New `p40` product flavor: `minSdk 29` (Android 10 — the floor for the `dataSync` foreground-service type), `targetSdk 30`, `versionName 0.11-p40`, `applicationIdSuffix .p40` (so it cannot clobber a modern install). The `modern` flavor keeps the upstream `minSdk 34 / targetSdk 37` configuration untouched. |
 | `app/src/p40/AndroidManifest.xml` | Flavor overlay: foreground services use `dataSync` (valid since API 29) instead of the Android 14+ `specialUse` type; `dataExtractionRules` (API 31+) is dropped. |
 | `AgentService.kt` / `PairingService.kt` | `foregroundServiceType()` helper picks `dataSync` on pre-Android 14 / every P40 build, `specialUse` otherwise. |
 | `DroidApp.kt`, `AssistService.kt`, `MainActivity.kt`, `PageView.kt` | API 33+ typed `getParcelable*` / `getParcelableArrayList` / `ResolveInfoFlags` / 3-argument `registerReceiver` calls guarded with the pre-Android 13 untyped equivalents (the typed overloads do not exist on Android 11 and would crash with `NoSuchMethodError`). |

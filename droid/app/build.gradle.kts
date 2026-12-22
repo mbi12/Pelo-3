@@ -22,7 +22,7 @@ android {
 
     // Huawei P40 port: the P40 (Kirin 990, EMUI 11 / Android 11, API 30) is four API levels below the Android 14
     // floor above, so it gets its own flavor instead of dragging the modern build down. The P40 flavor targets
-    // Android 11 (minSdk/targetSdk 30) and stays arm64-v8a-only at install time (see P40-README.md); the code guards
+    // Android 10+ (minSdk 29 / targetSdk 30) and stays arm64-v8a-only at install time (see P40-README.md); the code guards
     // every API 31+ call site by SDK level, and the manifest overlay in src/p40 uses the dataSync foreground-service
     // type that Android 11 understands instead of the Android 14+ specialUse type. The `.p40` applicationId suffix
     // keeps a P40 install from clobbering a modern one on the same phone. `modern` is byte-for-byte the upstream
@@ -36,7 +36,13 @@ android {
         create("p40") {
             dimension = "device"
             applicationIdSuffix = ".p40"
-            minSdk = 30
+            // minSdk 29 (Android 10): the floor for the dataSync foreground-service
+            // type the P40 overlay declares, and the last SDK with no
+            // exported-component requirement. targetSdk stays 30 (Android 11):
+            // lower than 31 keeps background-service starts permissive on EMUI,
+            // where helper restarts depend on it. The code guards every API 31+
+            // call site, so the floor costs nothing.
+            minSdk = 29
             targetSdk = 30
             versionCode = 6
             versionName = "0.11-p40"
