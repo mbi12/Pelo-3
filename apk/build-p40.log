@@ -14,44 +14,44 @@ For more details see https://docs.gradle.org/9.8.2/release-notes.html
 Starting a Gradle Daemon (subsequent builds will be faster)
 Calculating task graph as no cached configuration is available for tasks: testP40DebugUnitTest assembleP40Debug
 > Task :app:preBuild UP-TO-DATE
-> Task :app:generateP40DebugAssets UP-TO-DATE
 > Task :app:preP40DebugBuild UP-TO-DATE
-> Task :app:generateP40DebugBuildConfig
+> Task :app:generateP40DebugAssets UP-TO-DATE
 > Task :app:mapP40DebugSourceSetPaths
+> Task :app:generateP40DebugBuildConfig
 > Task :app:extractP40DebugSupportedLocales
 > Task :app:generateP40DebugResources
-> Task :app:extractDeepLinksP40Debug
-> Task :app:preP40DebugUnitTestBuild UP-TO-DATE
 > Task :app:createP40DebugCompatibleScreenManifests
-> Task :app:mergeP40DebugNativeDebugMetadata NO-SOURCE
-> Task :app:javaPreCompileP40DebugUnitTest
+> Task :app:preP40DebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileP40Debug
+> Task :app:mergeP40DebugNativeDebugMetadata NO-SOURCE
+> Task :app:extractDeepLinksP40Debug
+> Task :app:javaPreCompileP40DebugUnitTest FROM-CACHE
 > Task :app:mergeP40DebugJniLibFolders
 > Task :app:writeP40DebugAppMetadata
 > Task :app:writeP40DebugSigningConfigVersions
 > Task :app:downloadSherpaOnnx
 > Task :app:generateP40DebugLocaleConfig
-> Task :app:packageP40DebugResources
 > Task :app:validateSigningP40Debug
+> Task :app:packageP40DebugResources
 > Task :app:generateP40DebugGlobalSynthetics
 > Task :app:processP40DebugNavigationResources
 > Task :app:checkP40DebugAarMetadata
 > Task :app:compileP40DebugNavigationResources
 > Task :app:mergeP40DebugAssets
 > Task :app:processP40DebugMainManifest
+> Task :app:parseP40DebugLocalResources
 > Task :app:processP40DebugManifest
 > Task :app:compressP40DebugAssets
-> Task :app:parseP40DebugLocalResources
 > Task :app:processP40DebugManifestForPackage
 > Task :app:generateP40DebugRFile
 > Task :app:checkP40DebugDuplicateClasses
 > Task :app:mergeLibDexP40Debug
-> Task :app:configureNdkBuildDebug[arm64-v8a]-2
 > Task :app:mergeP40DebugResources
+> Task :app:desugarP40DebugFileDependencies
+> Task :app:configureNdkBuildDebug[arm64-v8a]-2
 > Task :app:buildNdkBuildDebug[arm64-v8a]-2
 > Task :app:configureNdkBuildDebug[x86_64]-2
 > Task :app:buildNdkBuildDebug[x86_64]-2
-> Task :app:desugarP40DebugFileDependencies
 > Task :app:processP40DebugResources
 > Task :app:mergeP40DebugNativeLibs
 > Task :app:compileP40DebugKotlin
@@ -71,8 +71,8 @@ w: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/main/java/com/adetkov/dr
 > Task :app:compressP40DebugJavaRes
 > Task :app:mergeP40DebugJavaResource
 > Task :app:compileP40DebugJavaWithJavac
-> Task :app:bundleP40DebugClassesToRuntimeJar
 > Task :app:bundleP40DebugClassesToCompileJar
+> Task :app:bundleP40DebugClassesToRuntimeJar
 
 > Task :app:compileP40DebugUnitTestKotlin
 w: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/test/java/com/adetkov/droid/DashTest.kt:38:104 Expression is unused.
@@ -86,10 +86,10 @@ w: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/test/java/com/adetkov/dr
 > Task :app:assembleP40Debug
 > Task :app:createP40DebugApkListingFileRedirect
 > Task :app:testP40DebugUnitTest
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1797970925942.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1797971425757.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/Pelo-3/Pelo-3/droid/build/reports/problems/problems-report.html
 
-BUILD SUCCESSFUL in 3m 59s
-52 actionable tasks: 52 executed
+BUILD SUCCESSFUL in 3m 28s
+52 actionable tasks: 51 executed, 1 from cache
 Configuration cache entry stored.

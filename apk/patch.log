@@ -2,22 +2,14 @@ ANDROID_HOME=/usr/local/lib/android/sdk
 patching app/build/outputs/apk/p40/debug/app-p40-arm64-v8a-debug.apk
 patched app/build/outputs/apk/p40/debug/app-p40-arm64-v8a-debug.apk -> /home/runner/work/_temp/unsigned.apk
 build-tools: /usr/local/lib/android/sdk/build-tools/37.0.0
-Unable to open '/home/runner/work/_temp/unsigned.apk' as zip archive: Success
 Generating 2,048 bit RSA key pair and self-signed certificate (SHA256withRSA) with a validity of 10,950 days
 	for: CN=Android Debug, O=Android, C=US
-Exception in thread "main" java.io.FileNotFoundException: /home/runner/work/_temp/aligned.apk (No such file or directory)
-	at java.base/java.io.RandomAccessFile.open0(Native Method)
-	at java.base/java.io.RandomAccessFile.open(RandomAccessFile.java:344)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:259)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:213)
-	at com.android.apksig.ApkSigner.sign(ApkSigner.java:217)
-	at com.android.apksigner.ApkSignerTool.sign(ApkSignerTool.java:499)
-	at com.android.apksigner.ApkSignerTool.main(ApkSignerTool.java:94)
-Exception in thread "main" java.io.FileNotFoundException: /home/runner/work/_temp/patched/droid-p40-arm64-v8a-debug.apk (No such file or directory)
-	at java.base/java.io.RandomAccessFile.open0(Native Method)
-	at java.base/java.io.RandomAccessFile.open(RandomAccessFile.java:344)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:259)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:213)
-	at com.android.apksig.ApkVerifier.verify(ApkVerifier.java:160)
-	at com.android.apksigner.ApkSignerTool.verify(ApkSignerTool.java:678)
-	at com.android.apksigner.ApkSignerTool.main(ApkSignerTool.java:97)
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
