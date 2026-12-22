@@ -53,6 +53,14 @@ android {
             keyAlias = keystore.getProperty("keyAlias")
             keyPassword = keystore.getProperty("keyPassword")
         }
+        // Debug builds: sign with JAR (v1) in addition to APK Signature Scheme v2.
+        // AGP's default debug signing is v2-only, which some EMUI 12 PackageInstaller
+        // builds reject with "parsing the package"; v1+v2 is the most widely
+        // accepted combination. Release builds keep their own signing config.
+        getByName("debug") {
+            v1SigningEnabled = true
+            v2SigningEnabled = true
+        }
     }
     // Settings → Apps → Droid → Language lists the languages res/values-* has (English is res/values: resources.properties)
     androidResources { generateLocaleConfig = true }
