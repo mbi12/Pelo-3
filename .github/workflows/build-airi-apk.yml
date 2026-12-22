@@ -17,6 +17,9 @@ jobs:
     name: Debug APK for Huawei P40
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # The Android tools keep the debug signing key in this directory.
+      ANDROID_USER_HOME: ${{ github.workspace }}/.android-user
     steps:
       - uses: actions/checkout@v6
 
@@ -58,7 +61,7 @@ jobs:
       - name: Keep one debug signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
+          path: .android-user/debug.keystore
           key: airi-debug-keystore
 
       - name: Install dependencies
@@ -86,6 +89,16 @@ jobs:
           apk=airi-src/apps/stage-pocket/android/app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$apk" | grep -q 'assets/public/webview-compat.js'
           unzip -p "$apk" assets/public/index.html | grep -q 'src="/webview-compat.js"'
+          # Fail if the APK was not signed with the key that the cache keeps.
+          key=$(keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android -alias androiddebugkey \
+            | sed -n 's/.*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')
+          cert=$("$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --print-certs "$apk" \
+            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          if [ -z "$key" ] || [ "$key" != "$cert" ]; then
+            echo "::error::Signing key mismatch. keystore=$key apk=$cert"
+            exit 1
+          fi
+          echo "::notice::APK signing certificate SHA-256 $cert"
           mv "$apk" AIRI-P40-debug.apk
 
       - uses: actions/upload-artifact@v4
