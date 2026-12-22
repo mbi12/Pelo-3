@@ -216,9 +216,11 @@ def rebuild_unsigned(src_path, dst_path, manifest_bytes):
         q += 46 + nl + xl + cl
     new_cd_off = len(out)
     out += cd
-    # EOCD: copy, fix CD size/offset, clear comment.
+    # EOCD: copy, fix entry counts (signature entries dropped), CD size/offset.
     eocd_rec = bytearray(src[eocd:eocd + 22])
-    struct.pack_into("<H", eocd_rec, 20, 0)  # comment length
+    struct.pack_into("<H", eocd_rec, 8, len(kept))   # entries on this disk
+    struct.pack_into("<H", eocd_rec, 10, len(kept))  # total entries
+    struct.pack_into("<H", eocd_rec, 20, 0)          # comment length
     struct.pack_into("<I", eocd_rec, 12, len(cd))
     struct.pack_into("<I", eocd_rec, 16, new_cd_off)
     out += eocd_rec
