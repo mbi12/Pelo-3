@@ -1,0 +1,48 @@
+name: Build P40 APK
+
+# Builds the Huawei P40 (Android 11 / API 30, arm64-v8a) flavor of Droid and
+# publishes its debug APK as a workflow artifact, ready to sideload or to
+# upload to Google Drive. The upstream workflow in droid/.github/ never runs
+# from this repo (GitHub only reads .github/workflows at the repo root), so
+# this root workflow builds the droid/ subproject instead.
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - "droid/**"
+      - ".github/workflows/build-p40.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-p40:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build P40 debug APK
+        working-directory: droid
+        run: ./gradlew testP40DebugUnitTest assembleP40Debug --console=plain
+
+      # Lint is informational here: a lint-only failure must not block the APK
+      # artifact. (The upstream CI runs lintDebug for the modern flavor.)
+      - name: Lint P40 debug
+        working-directory: droid
+        continue-on-error: true
+        run: ./gradlew lintP40Debug --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droid-p40-debug-apk
+          path: droid/app/build/outputs/apk/p40/debug/*.apk
+          if-no-files-found: error
