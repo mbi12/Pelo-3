@@ -56,10 +56,14 @@ android {
         // Debug builds: sign with JAR (v1) in addition to APK Signature Scheme v2.
         // AGP's default debug signing is v2-only, which some EMUI 12 PackageInstaller
         // builds reject with "parsing the package"; v1+v2 is the most widely
-        // accepted combination. Release builds keep their own signing config.
+        // accepted combination. v3/v4 are off: the debug certificate's 30-year
+        // validity makes AGP emit a zero-filled v3 placeholder block, and EMUI 12
+        // has no need for either. Release builds keep their own signing config.
         getByName("debug") {
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = false
+            enableV4Signing = false
         }
     }
     // Settings → Apps → Droid → Language lists the languages res/values-* has (English is res/values: resources.properties)

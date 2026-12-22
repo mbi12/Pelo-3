@@ -46,13 +46,45 @@ jobs:
         continue-on-error: true
         run: ./gradlew lintP40Debug --console=plain
 
+      # The P40 flavor compiles against SDK 37 (Compose dependencies demand it),
+      # so the binary manifest is stamped compileSdkVersion=37 /
+      # platformBuildVersionCode=37. EMUI 12 (Android 12 / API 31) rejects
+      # that fingerprint as a parse error, so rewrite the four informational
+      # values to API 31 in place and re-sign v1+v2 (see
+      # droid/scripts/patch-manifest-sdk.py). Non-fatal: if patching fails, the
+      # publish step falls back to the unpatched APK.
+      - name: Patch compileSdk fingerprint to API 31 and re-sign (EMUI 12)
+        working-directory: droid
+        continue-on-error: true
+        run: |
+          set -e
+          SRC=$(ls app/build/outputs/apk/p40/debug/*.apk | head -1)
+          test -n "$SRC"
+          mkdir -p "$RUNNER_TEMP/patched"
+          python3 scripts/patch-manifest-sdk.py "$SRC" "$RUNNER_TEMP/unsigned.apk"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -f -p 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android \
+            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" --ks-pass pass:android \
+            --key-pass pass:android --ks-key-alias androiddebugkey \
+            --v1-signing-enabled true --v2-signing-enabled true \
+            --v3-signing-enabled false --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk"
+
       - name: Publish APK and log to apk-p40-latest branch
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/apk"
-          cp -v droid/app/build/outputs/apk/p40/debug/*.apk "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          if [ -f "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" ]; then
+            cp -v "$RUNNER_TEMP/patched/droid-p40-arm64-v8a-debug.apk" "$RUNNER_TEMP/apk/"
+          else
+            cp -v droid/app/build/outputs/apk/p40/debug/*.apk "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          fi
           cp -v "$RUNNER_TEMP/build-p40.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
           cp -v "$RUNNER_TEMP/gradle-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
           ls -lh "$RUNNER_TEMP/apk/" || true
