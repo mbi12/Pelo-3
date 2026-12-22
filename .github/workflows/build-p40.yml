@@ -59,9 +59,9 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin apk-p40-latest:apk-p40-latest || true
-          if git show-ref --verify --quiet refs/heads/apk-p40-latest; then
-            git checkout -B apk-p40-latest
+          git fetch origin apk-p40-latest || true
+          if git show-ref --verify --quiet refs/remotes/origin/apk-p40-latest; then
+            git checkout -B apk-p40-latest origin/apk-p40-latest
           else
             git checkout --orphan apk-p40-latest
             git rm -rf . >/dev/null 2>&1 || true
