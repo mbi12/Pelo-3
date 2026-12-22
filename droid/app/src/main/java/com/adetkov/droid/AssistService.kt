@@ -68,7 +68,7 @@ private class AssistSession(ctx: Context) : VoiceInteractionSession(ctx) {
         // only has the untyped one, whose elements are cast below.
         val onScreen: List<ComponentName>? = if (android.os.Build.VERSION.SDK_INT >= 33)
             args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
-        else args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
+        else args?.getParcelableArrayList<android.os.Parcelable>(KEY_FOREGROUND_ACTIVITIES)
             ?.filterIsInstance<ComponentName>()
         if (onScreen.isNullOrEmpty()) return false
         val home = context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
@@ -84,7 +84,7 @@ private class AssistSession(ctx: Context) : VoiceInteractionSession(ctx) {
         // Typed overload is Android 13+ (API 33); see overHome for the Android 11 fallback.
         val onScreen: List<ComponentName>? = if (android.os.Build.VERSION.SDK_INT >= 33)
             args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES, ComponentName::class.java)
-        else args?.getParcelableArrayList(KEY_FOREGROUND_ACTIVITIES)
+        else args?.getParcelableArrayList<android.os.Parcelable>(KEY_FOREGROUND_ACTIVITIES)
             ?.filterIsInstance<ComponentName>()
         val pkg = onScreen?.firstOrNull { it.packageName != home && it.packageName != context.packageName }?.packageName ?: return null
         return try { context.packageManager.let { it.getApplicationLabel(it.getApplicationInfo(pkg, 0)).toString() } } catch (_: Exception) { pkg }

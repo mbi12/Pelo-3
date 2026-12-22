@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
             } else if (i.action == Intent.ACTION_SEND) {
                 listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri)
             } else {
-                (i.getParcelableArrayListExtra(Intent.EXTRA_STREAM) as? ArrayList<*>)
+                i.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
                     ?.filterIsInstance<android.net.Uri>().orEmpty()
             }
             return Request(null, false, sharedText = text.ifEmpty { null }, sharedFiles = uris)
