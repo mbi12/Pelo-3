@@ -53,7 +53,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -111,14 +110,23 @@ private const val AWAY_MS = 15 * 60_000L
 
 class MainActivity : ComponentActivity() {
     private var request by mutableStateOf<Request?>(null)
+    /** A crash a previous launch left in [CRASH_LOG]; this launch shows it in safe mode instead of [Root]. */
+    private var startupCrash by mutableStateOf<String?>(null)
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        startupCrash = readStartupCrash(application as DroidApp)
         if (savedInstanceState == null) request = parse(intent)
         testEnroll(intent)
-        setContent { DroidTheme { Root(request, Modifier.semantics { testTagsAsResourceId = true }) } }
+        setContent {
+            DroidTheme {
+                val crash = startupCrash
+                if (crash != null) StartupCrashScreen(crash) { startupCrash = null }
+                else Root(request, Modifier.semantics { testTagsAsResourceId = true })
+            }
+        }
     }
 
     override fun onResume() {
@@ -178,10 +186,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Reads (and deletes) the crash log a fatal launch crash left, so the dialog shows it once. Null if none. */
+/** Reads (and deletes) the crash log a fatal launch crash left, so it shows once. Null if none. */
 private fun readStartupCrash(app: DroidApp): String? {
     val file = java.io.File(app.filesDir, "startup-crash.log")
     return runCatching { file.takeIf { it.isFile }?.readText()?.also { file.delete() } }.getOrNull()
+}
+
+/**
+ * Safe mode after a fatal launch crash: only [Text] and a button, no [Root], so it renders even if [Root]'s first
+ * frame is what crashed. Dismissing it goes on into the app.
+ */
+@Composable
+private fun StartupCrashScreen(crash: String, onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(stringResource(R.string.startup_crash_title), style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        Text(crash)
+        Spacer(Modifier.height(16.dp))
+        TextButton(onClick = onDismiss) { Text(stringResource(R.string.startup_crash_dismiss)) }
+    }
 }
 
 private enum class Screen { CHAT, HISTORY, SETTINGS, ACCOUNT, KNOW, INSTRUCTIONS, VOICE_MATCH, SETUP, ABOUT, LICENSES }
@@ -194,15 +220,6 @@ private fun Root(request: Request?, modifier: Modifier) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as DroidApp
     // A fatal crash on a previous launch (written by DroidApp.recordStartupCrashes): say what stopped it, once.
-    var startupCrash by remember { mutableStateOf<String?>(readStartupCrash(app)) }
-    if (startupCrash != null) {
-        AlertDialog(
-            onDismissRequest = { startupCrash = null },
-            title = { Text(stringResource(R.string.startup_crash_title)) },
-            text = { Text(startupCrash!!) },
-            confirmButton = { TextButton(onClick = { startupCrash = null }) { Text(stringResource(R.string.startup_crash_dismiss)) } },
-        )
-    }
     val scope = rememberCoroutineScope()
     val convs by app.store.convs.collectAsState()
     val homeOn by app.prefs.homePage.collectAsState()
