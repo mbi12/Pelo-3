@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import { StartupOverlay, ToasterRoot } from '@proj-airi/stage-ui/components'
+import { useStartupResourceTimeout } from '@proj-airi/stage-ui/composables/use-startup-resource-timeout'
+import { usePiniaSynced } from '@proj-airi/stage-ui/libs/pinia'
+import { initializeAnalytics } from '@proj-airi/stage-ui/libs/product-signals'
+import { useCharacterOrchestratorStore } from '@proj-airi/stage-ui/stores/character'
+import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { useDevicePermissionsStore } from '@proj-airi/stage-ui/stores/device-permissions'
+import { useDisplayModelsStore } from '@proj-airi/stage-ui/stores/display-models'
+import { useModsServerChannelStore } from '@proj-airi/stage-ui/stores/mods/api/channel-server'
+import { useContextBridgeStore } from '@proj-airi/stage-ui/stores/mods/api/context-bridge'
+import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
+import { useArtistryStore } from '@proj-airi/stage-ui/stores/modules/artistry'
+import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
+import { useSpeechStore } from '@proj-airi/stage-ui/stores/modules/speech'
+import { useVisionStore } from '@proj-airi/stage-ui/stores/modules/vision'
+import { useSettings, useSettingsAudioDevice } from '@proj-airi/stage-ui/stores/settings'
+import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
+import { useStartupResourcesStore } from '@proj-airi/stage-ui/stores/startup-resources'
+import { useTheme } from '@proj-airi/ui'
+import { StageTransitionGroup } from '@proj-airi/ui-transitions'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useI18n } from 'vue-i18n'
+import { RouterView, useRouter } from 'vue-router'
+import { toast, Toaster } from 'vue-sonner'
+
+import { useDevicePermissions } from './composables/device-permissions'
+import { getHostWebSocketConnector } from './modules/websocket-bridge'
+
+const contextBridgeStore = useContextBridgeStore()
+const i18n = useI18n()
+const router = useRouter()
+const displayModelsStore = useDisplayModelsStore()
+const settingsStore = useSettings()
+const settings = storeToRefs(settingsStore)
+// The shared onboarding permissions step and the permissions settings page read this list.
+useDevicePermissionsStore().register(useDevicePermissions())
+const syncedPinia = usePiniaSynced()
+const serverChannelStore = useModsServerChannelStore()
+const characterOrchestratorStore = useCharacterOrchestratorStore()
+const chatStore = useChatStore()
+const settingsAudioDeviceStore = useSettingsAudioDevice()
+const { isDark } = useTheme()
+const cardStore = useAiriCardStore()
+const startup = useStartupResourcesStore()
+startup.reset()
+startup.register(['auth', 'modelIndex', 'card', 'chat', 'services', 'modelData', 'modelSelection', 'audio', 'route', 'model'])
+useStartupResourceTimeout('model', 120_000, () => i18n.t('stage.startup.model-timeout'))
+useArtistryStore()
+useConsciousnessStore()
+useHearingStore()
+useSpeechStore()
+useSettingsStageModel()
+useVisionStore()
+
+// Defined in `styles/main.css`, so they follow the theme hue (including `dynamic-hue`) and dark mode.
+const primaryColor = 'var(--stage-transition-primary)'
+const secondaryColor = 'var(--stage-transition-secondary)'
+const tertiaryColor = 'var(--stage-transition-tertiary)'
+
+const colors = computed(() => {
+  return [primaryColor, secondaryColor, tertiaryColor, isDark.value ? '#121212' : '#FFFFFF']
+})
+
+watch(settings.language, (language) => {
+  if (!language)
+    return
+  i18n.locale.value = language
+  document.documentElement.lang = i18n.locale.value
+}, { immediate: true })
+
+watch(settings.themeColorsHue, () => {
+  document.documentElement.style.setProperty('--chromatic-hue', settings.themeColorsHue.value.toString())
+}, { immediate: true })
+
+watch(settings.themeColorsHueDynamic, () => {
+  document.documentElement.classList.toggle('dynamic-hue', settings.themeColorsHueDynamic.value)
+}, { immediate: true })
+
+async function loadStartup() {
+  try {
+    initializeAnalytics()
+    // Pocket build is local-first: no account sign-in or profile reconciliation.
+    await startup.run('auth', async () => {})
+    await startup.run('modelIndex', () => displayModelsStore.initialize())
+    await startup.run('card', async () => {
+      await cardStore.initialize()
+      // Disable AIRI account-backed provider configuration; use your own provider API key.
+      await cardStore.configureForAuthentication(false)
+    })
+    await startup.run('chat', () => chatStore.initialize(syncedPinia))
+    await startup.run('services', () => {
+      void serverChannelStore.initialize({ possibleEvents: ['ui:configure'], connector: getHostWebSocketConnector }).catch(error => console.error('Mods server initialization failed:', error))
+      contextBridgeStore.initialize()
+      characterOrchestratorStore.initialize(syncedPinia)
+    })
+    await startup.run('modelData', () => displayModelsStore.loadDisplayModelsFromIndexedDB())
+    await startup.run('modelSelection', () => settingsStore.initializeStageModel())
+    await startup.run('audio', () => settingsAudioDeviceStore.initialize())
+  }
+  catch (error) {
+    console.error('Startup failed:', error)
+  }
+}
+
+onMounted(() => {
+  void startup.run('route', () => router.isReady()).catch(error => console.error('Initial route failed:', error))
+  void loadStartup()
+})
+
+watch(() => [startup.resources.find(resource => resource.id === 'modelSelection')?.status, startup.resources.find(resource => resource.id === 'route')?.status], ([selection, route]) => {
+  if (selection !== 'ready' || route !== 'ready' || startup.resources.find(resource => resource.id === 'model')?.status !== 'queued')
+    return
+  if (router.currentRoute.value.name !== 'IndexScenePage' || settings.stageModelRenderer.value === 'disabled' || !settings.stageModelSelectedUrl.value)
+    startup.skip('model')
+  else
+    startup.start('model')
+})
+
+onUnmounted(() => {
+  characterOrchestratorStore.dispose()
+  contextBridgeStore.dispose()
+})
+
+function continueWithoutModel() {
+  settingsStore.setStageModelRenderer('disabled')
+  startup.skip('model')
+}
+
+// Skip account-oriented first-run onboarding in this standalone Android build.
+</script>
+
+<template>
+  <StartupOverlay logo-src="/favicon.svg" @skip-model="continueWithoutModel">
+    <StageTransitionGroup
+      :primary-color="primaryColor"
+      :secondary-color="secondaryColor"
+      :tertiary-color="tertiaryColor"
+      :colors="colors"
+      :z-index="100"
+      :disable-transitions="settings.disableTransitions.value"
+      :use-page-specific-transitions="settings.usePageSpecificTransitions.value"
+    >
+      <RouterView v-slot="{ Component }">
+        <KeepAlive :include="['IndexScenePage', 'StageScenePage']">
+          <component :is="Component" />
+        </KeepAlive>
+      </RouterView>
+    </StageTransitionGroup>
+
+    <ToasterRoot @close="id => toast.dismiss(id)">
+      <Toaster rich-colors />
+    </ToasterRoot>
+
+  </StartupOverlay>
+</template>
+
+<style>
+/* We need this to properly animate the CSS variable */
+@property --chromatic-hue {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+
+@keyframes hue-anim {
+  from {
+    --chromatic-hue: 0;
+  }
+  to {
+    --chromatic-hue: 360;
+  }
+}
+
+.dynamic-hue {
+  animation: hue-anim 10s linear infinite;
+}
+</style>
