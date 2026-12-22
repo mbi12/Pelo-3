@@ -1,7 +1,12 @@
 // Shims for Android WebViews that are older than the web APIs this app calls.
 // Huawei phones without Google services, such as the P40, use Huawei's own
-// WebView, which is Chromium 114 or older. Without these shims the app opens,
-// but sending a message fails with "Promise.withResolvers is not a function".
+// WebView, which trails current Chrome. Without these shims the app opens,
+// but fails in use, for example:
+//   sending a message: "Promise.withResolvers is not a function"
+//   the Gemini "Ping API" test: "e is not async iterable"
+//
+// The app itself does not start below Chromium 110, so nothing older is shimmed.
+// The shims reach the page only, not its Web Workers.
 //
 // index.html loads this as a classic script, so it runs before every ES module.
 // Each shim is installed only when the engine does not have the feature.
@@ -70,6 +75,32 @@
       return false
     }
   })
+
+  // Chromium 124. `for await` over a ReadableStream. An async generator, so `this` is the stream.
+  install(ReadableStream.prototype, 'values', async function* ({ preventCancel = false } = {}) {
+    const reader = this.getReader()
+    let ended = false
+    try {
+      while (true) {
+        const { done, value } = await reader.read().catch((error) => {
+          ended = true
+          throw error
+        })
+        if (done) {
+          ended = true
+          return
+        }
+        yield value
+      }
+    }
+    finally {
+      // Leaving the loop early cancels the stream, as the standard iterator does.
+      const cancelled = ended || preventCancel ? undefined : reader.cancel()
+      reader.releaseLock()
+      await cancelled
+    }
+  })
+  install(ReadableStream.prototype, Symbol.asyncIterator, ReadableStream.prototype.values)
 
   // Chromium 126
   install(URL, 'parse', (url, base) => {
