@@ -58,8 +58,8 @@ android {
         // builds reject with "parsing the package"; v1+v2 is the most widely
         // accepted combination. Release builds keep their own signing config.
         getByName("debug") {
-            v1SigningEnabled = true
-            v2SigningEnabled = true
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
     // Settings → Apps → Droid → Language lists the languages res/values-* has (English is res/values: resources.properties)
