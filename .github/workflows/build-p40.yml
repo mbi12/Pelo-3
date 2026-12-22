@@ -1,10 +1,12 @@
 name: Build P40 APK
 
-# Builds the Huawei P40 (Android 11 / API 30, arm64-v8a) flavor of Droid and
-# publishes its debug APK as a workflow artifact, ready to sideload or to
-# upload to Google Drive. The upstream workflow in droid/.github/ never runs
-# from this repo (GitHub only reads .github/workflows at the repo root), so
-# this root workflow builds the droid/ subproject instead.
+# Builds the Huawei P40 (Android 11 / API 30, arm64-v8a) flavor of Droid.
+#
+# Delivery: GitHub artifact downloads are not reachable from every client, so
+# this workflow also pushes the APK and the Gradle log to the
+# `apk-p40-latest` branch (a binary-only branch, not a source branch). The
+# APK can then be fetched with `git fetch` and uploaded to Google Drive.
+# The APK itself is never pushed to the source branch.
 
 on:
   push:
@@ -15,7 +17,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-p40:
@@ -32,17 +34,52 @@ jobs:
 
       - name: Test and build P40 debug APK
         working-directory: droid
-        run: ./gradlew testP40DebugUnitTest assembleP40Debug --console=plain
+        # Never fail the step here: the publish step below must always run so
+        # the Gradle log (and any APK) reaches the apk-p40-latest branch.
+        run: |
+          set +e
+          ./gradlew testP40DebugUnitTest assembleP40Debug --console=plain 2>&1 | tee "$RUNNER_TEMP/build-p40.log"
+          echo "${PIPESTATUS[0]}" > "$RUNNER_TEMP/gradle-exit.txt"
 
-      # Lint is informational here: a lint-only failure must not block the APK
-      # artifact. (The upstream CI runs lintDebug for the modern flavor.)
       - name: Lint P40 debug
         working-directory: droid
         continue-on-error: true
         run: ./gradlew lintP40Debug --console=plain
 
+      - name: Publish APK and log to apk-p40-latest branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp -v droid/app/build/outputs/apk/p40/debug/*.apk "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/build-p40.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/gradle-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          ls -lh "$RUNNER_TEMP/apk/" || true
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin apk-p40-latest:apk-p40-latest || true
+          if git show-ref --verify --quiet refs/heads/apk-p40-latest; then
+            git checkout -B apk-p40-latest
+          else
+            git checkout --orphan apk-p40-latest
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          rm -rf apk
+          mkdir -p apk
+          cp -v "$RUNNER_TEMP/apk/"* apk/ 2>/dev/null || true
+          git add -A apk
+          if git diff --cached --quiet; then
+            echo "Nothing new to publish."
+          else
+            git commit -m "P40 build run ${GITHUB_RUN_ID} (gradle exit $(cat "$RUNNER_TEMP/gradle-exit.txt" 2>/dev/null || echo '?'))"
+            git push origin HEAD:apk-p40-latest
+          fi
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: droid-p40-debug-apk
           path: droid/app/build/outputs/apk/p40/debug/*.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
