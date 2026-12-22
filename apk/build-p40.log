@@ -1,0 +1,87 @@
+Fetching distribution.
+Downloading https://services.gradle.org/distributions/gradle-9.8.2-bin.zip
+..............10%..............20%...............30%..............40%...............50%..............60%...............70%..............80%...............90%..............100%
+
+Welcome to Gradle 9.8.2!
+
+Here are the highlights of this release:
+ - Java 27 support
+ - Maven mirror settings reuse
+ - Linked problem locations in build output
+
+For more details see https://docs.gradle.org/9.8.2/release-notes.html
+
+Starting a Gradle Daemon (subsequent builds will be faster)
+Calculating task graph as no cached configuration is available for tasks: testP40DebugUnitTest assembleP40Debug
+> Task :app:preBuild UP-TO-DATE
+> Task :app:generateP40DebugAssets UP-TO-DATE
+> Task :app:preP40DebugBuild UP-TO-DATE
+> Task :app:generateP40DebugBuildConfig
+> Task :app:mapP40DebugSourceSetPaths
+> Task :app:extractP40DebugSupportedLocales
+> Task :app:generateP40DebugResources
+> Task :app:extractDeepLinksP40Debug
+> Task :app:preP40DebugUnitTestBuild UP-TO-DATE
+> Task :app:createP40DebugCompatibleScreenManifests
+> Task :app:mergeP40DebugNativeDebugMetadata NO-SOURCE
+> Task :app:javaPreCompileP40Debug
+> Task :app:javaPreCompileP40DebugUnitTest
+> Task :app:mergeP40DebugJniLibFolders
+> Task :app:writeP40DebugAppMetadata
+> Task :app:writeP40DebugSigningConfigVersions
+> Task :app:downloadSherpaOnnx
+> Task :app:validateSigningP40Debug
+> Task :app:checkP40DebugAarMetadata
+> Task :app:processP40DebugNavigationResources
+> Task :app:generateP40DebugLocaleConfig
+> Task :app:compileP40DebugNavigationResources
+> Task :app:processP40DebugMainManifest
+> Task :app:generateP40DebugGlobalSynthetics
+> Task :app:processP40DebugManifest
+> Task :app:mergeP40DebugAssets
+> Task :app:processP40DebugManifestForPackage
+> Task :app:packageP40DebugResources
+> Task :app:compressP40DebugAssets
+> Task :app:checkP40DebugDuplicateClasses
+> Task :app:mergeLibDexP40Debug
+> Task :app:parseP40DebugLocalResources
+> Task :app:generateP40DebugRFile
+> Task :app:mergeP40DebugResources
+> Task :app:processP40DebugResources
+> Task :app:desugarP40DebugFileDependencies
+> Task :app:configureNdkBuildDebug[arm64-v8a]-2
+> Task :app:configureNdkBuildDebug[x86_64]-2
+> Task :app:buildNdkBuildDebug[x86_64]-2
+> Task :app:buildNdkBuildDebug[arm64-v8a]-2
+> Task :app:compileP40DebugKotlin
+> Task :app:mergeExtDexP40Debug
+> Task :app:mergeP40DebugNativeLibs
+> Task :app:stripP40DebugDebugSymbols
+
+> Task :app:compileP40DebugKotlin FAILED
+e: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/main/java/com/adetkov/droid/AssistService.kt:71:20 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/main/java/com/adetkov/droid/AssistService.kt:87:20 Cannot infer type for type parameter 'T'. Specify it explicitly.
+e: file:///home/runner/work/Pelo-3/Pelo-3/droid/app/src/main/java/com/adetkov/droid/MainActivity.kt:170:20 Cannot infer type for type parameter 'T'. Specify it explicitly.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1797963334871.json
+
+[Incubating] Problems report is available at: file:///home/runner/work/Pelo-3/Pelo-3/droid/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileP40DebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: CANNOT_INFER_PARAMETER_TYPE
+       Kotlin compiler error
+         Cannot infer type for type parameter 'T'. Specify it explicitly.
+         Location: /home/runner/work/Pelo-3/Pelo-3/droid/app/src/main/java/com/adetkov/droid/AssistService.kt:71
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 2m 7s
+39 actionable tasks: 39 executed
+Configuration cache entry stored.
