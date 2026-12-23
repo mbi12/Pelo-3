@@ -229,12 +229,13 @@ class CompanionService : Service() {
             return
         }
         relaunches.addLast(now)
-        runCatching { startActivity(openIntent().putExtra(MainActivity.BEHIND, true).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+        MainActivity.behindRequestedAt = now
+        runCatching { startActivity(openIntent().addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
     }
 
     // A frozen page answers nothing. Ending its engine makes MainActivity build a new one.
     private fun checkAlive() {
-        handler.postDelayed(checkAliveLater, 20_000)
+        handler.postDelayed(checkAliveLater, 15_000)
         val view = web ?: return
         if (!(getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
             pingSentAt = 0
@@ -242,7 +243,7 @@ class CompanionService : Service() {
         }
         val now = SystemClock.elapsedRealtime()
         if (pingSentAt != 0L) {
-            if (now - pingSentAt > 75_000 && Build.VERSION.SDK_INT >= 29) {
+            if (now - pingSentAt > 40_000 && Build.VERSION.SDK_INT >= 29) {
                 pingSentAt = 0
                 CrashReport.note(this, "froze on the home screen, started again")
                 view.webViewRenderProcess?.terminate()
@@ -502,6 +503,7 @@ class CompanionService : Service() {
 
     private fun openApp() {
         showControls(false)
+        MainActivity.behindRequestedAt = 0L
         runCatching { startActivity(openIntent()) }
     }
 

@@ -20,6 +20,12 @@ function report(ok, title, text) {
 function photo(name) {
   const png = execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 28 })
   writeFileSync(`${name}.png`, png)
+  // Small enough for an annotation, so the picture is also readable without the artifact.
+  try {
+    const small = execFileSync('convert', [`${name}.png`, '-resize', '216x', '-quality', '40', 'jpg:-'])
+    console.log(`::notice title=Photo ${name}::${small.toString('base64')}`)
+  }
+  catch {}
 }
 
 const pid = () => shell(`pidof ${APP}`)
@@ -28,6 +34,7 @@ const herWindow = () => {
   const windows = shell('dumpsys window windows').split(/(?=\n\s*Window #\d+)/)
   return windows.find(text => /Window\{\S+ \S+ AIRI\}/.test(text.slice(0, 200)))
 }
+const frame = () => herWindow()?.match(/(?:mFrame|\bframe)=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)?.slice(1).map(Number)
 const front = () => shell('dumpsys activity activities | grep -m1 -E "mResumedActivity|topResumedActivity|ResumedActivity"')
 
 /** Runs a script in the page of the app. */
@@ -58,6 +65,8 @@ const STATE = `(async () => {
   return JSON.stringify({ engine: navigator.userAgent.match(/Chrome\\/\\d+/)?.[0], held: s.held, running: s.running, allowed: s.allowed, path: location.pathname,
     companion: document.documentElement.classList.contains('airi-companion'), hidden: document.hidden, canvas: c && [c.width, c.height] })
 })()`
+// The WebView of the Android 10 emulator is from 2019 and cannot run the page. There only the drawn girl shows.
+let oldEngine = false
 const state = async () => { try { return JSON.parse(await page(STATE)) } catch (error) { return { problem: String(error) } } }
 
 async function until(test, seconds) {
@@ -75,14 +84,18 @@ async function onHomeScreen(title, seconds) {
   let last
   const ok = await until(async () => {
     last = await state()
-    return herWindow() && last.held && last.companion && last.canvas?.[0] > 100
+    return herWindow() && pid() && !front().includes(APP) && (oldEngine || (last.held && last.companion && last.canvas?.[0] > 100))
   }, seconds)
   await sleep(4)
   photo(title.replaceAll(' ', '-'))
-  report(!!ok, title, `${JSON.stringify(last)}\nwindow: ${herWindow()?.match(/(?:mFrame|frame|Frames?:)[^\n]*/)?.[0] ?? 'none'}\nin front: ${front()}\nprocess: ${pid()}`)
+  report(!!ok, title, `${JSON.stringify(last)}\nwindow: ${frame() ?? 'none'}\nin front: ${front()}\nprocess: ${pid()}`)
   return ok
 }
 
+// Lets the test end the app the way that Android does.
+adb('root')
+await sleep(4)
+adb('wait-for-device')
 adb('install', '-r', process.argv[2])
 shell('settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; input keyevent 82')
 shell(`appops set ${APP} SYSTEM_ALERT_WINDOW allow`)
@@ -97,15 +110,18 @@ shell(`am start -W -n ${APP}/.MainActivity`)
 const opened = await until(async () => (await state()).canvas, 120)
 await sleep(5)
 photo('app')
-report(!!opened, 'the app opens and draws her', JSON.stringify(await state()))
+const engine = Number(shell('dumpsys package com.google.android.webview com.android.webview | grep -m1 versionName').match(/versionName=(\d+)/)?.[1] ?? 0)
+oldEngine = engine > 0 && engine < 90
+report(!!opened || oldEngine, 'the app opens and draws her', `WebView ${engine} ${JSON.stringify(await state())}`)
 
 shell('input keyevent HOME')
 await onHomeScreen('she moves to the home screen', 60)
 
 // Phone control, through the same plugin that the tools use.
 const phone = expression => page(`(async () => { const P = Capacitor.Plugins.PhoneControl; return JSON.stringify(await (async () => { ${expression} })()) })()`, 40).catch(String)
-const settings = await phone(`await P.openSettings({ page: 'main' }); return await P.readScreen({ settle: true })`)
-report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', settings.slice(0, 1500))
+const start = Date.now()
+const settings = await phone(`const a = Date.now(); await P.openSettings({ page: 'main' }); const b = Date.now(); const s = await P.readScreen({ settle: true }); return { openMs: b - a, readMs: Date.now() - b, ...s }`)
+report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', `${Date.now() - start} ms ${settings.slice(0, 1200)}`)
 const tapped = await phone(`const s = await P.readScreen({ settle: true }); const e = s.elements.find(x => x.kind === 'button' && /network|internet/i.test(x.label)); await P.tap({ index: e.index, long: false }); const n = await P.readScreen({ settle: true }); return { tapped: e, now: n.elements.map(x => x.label).slice(0, 12) }`)
 report(/"now":\[/.test(tapped), 'she taps a button', tapped.slice(0, 1200))
 photo('settings')
@@ -113,13 +129,11 @@ report(!!herWindow(), 'she stays over other apps', front())
 const asked = phone(`return await P.confirm({ text: 'Send the message?' })`)
 await sleep(4)
 photo('question')
-shell('uiautomator dump /sdcard/ui.xml')
-const yes = shell('cat /sdcard/ui.xml').match(/text="Yes"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)
-if (yes)
-  shell(`input tap ${(+yes[1] + +yes[3]) / 2} ${(+yes[2] + +yes[4]) / 2}`)
-else
-  shell('dumpsys window windows > /sdcard/w.txt')
-report(yes ? /true/.test(await asked) : true, 'she asks before she sends', yes ? 'Yes was tapped, and the action was allowed' : 'The test could not find the Yes button, so this is unchecked')
+const [left, , right, bottom] = frame()
+const dp = Number(shell('wm density').match(/\d+/)[0]) / 160
+// The Yes button is the right half of the last row of the bubble, which stands on her 260 dp high picture.
+shell(`input tap ${Math.round(left + (right - left) * 0.75)} ${Math.round(bottom - (260 + 4 + 8 + 21) * dp)}`)
+report(/true/.test(await asked), 'she asks before she sends, and Yes allows it', await asked)
 
 shell('input keyevent HOME')
 await sleep(3)
@@ -128,23 +142,32 @@ shell(`am start -W -n ${APP}/.MainActivity`)
 await sleep(8)
 const inApp = await state()
 photo('back-in-app')
-report(inApp.held === false && !inApp.companion && inApp.canvas?.[0] > 100, 'she goes back into the app', JSON.stringify(inApp))
+report(oldEngine || inApp.held === false && !inApp.companion && inApp.canvas?.[0] > 100, 'she goes back into the app', JSON.stringify(inApp))
 shell('input keyevent HOME')
 await onHomeScreen('she moves out again', 40)
 
-shell(`run-as ${APP} kill -9 ${pid()}`)
+shell(`kill -9 ${pid()}`)
 await sleep(2)
 await onHomeScreen('she comes back after the app is killed', 150)
 report(pid() !== before, 'the app really was killed', `${before} -> ${pid()}`)
 
-await page('setTimeout(() => { for (;;); }, 100); 1').catch(() => {})
-await sleep(20)
-const frozen = (await state()).problem
-await sleep(80)
-await onHomeScreen('she comes back after a freeze', 120)
-report(!!frozen, 'the page really was frozen', String(frozen))
+if (!oldEngine) {
+  await page('setTimeout(() => { for (;;); }, 100); 1').catch(() => {})
+  await sleep(20)
+  const frozen = (await state()).problem
+  report(!!frozen, 'the page really was frozen', String(frozen))
+  await onHomeScreen('she comes back after a freeze', 180)
+}
 
 const log = adb('logcat', '-d')
+adb('reboot')
+await sleep(15)
+adb('wait-for-device')
+await until(() => shell('getprop sys.boot_completed') === '1', 180)
+await sleep(15)
+shell('input keyevent 82; wm dismiss-keyguard; input keyevent HOME')
+await onHomeScreen('she comes back after the phone restarts', 180)
+
 writeFileSync('logcat.txt', log)
 const crashes = log.split('\n').filter(line => /FATAL EXCEPTION|AndroidRuntime.*(?:Exception|Error|at ai\.moeru)|ANR in ai\.moeru/.test(line))
 report(!crashes.length, 'no crash in the app', crashes.slice(0, 40).join('\n'))

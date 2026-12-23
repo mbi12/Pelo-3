@@ -32,12 +32,17 @@ class AiriAccessibilityService : AccessibilityService() {
 
         private const val MAX_LABEL = 140
         private const val MAX_DEPTH = 60
+        // An app that is busy answers each question after up to five seconds, so a reading stops after this time.
+        private const val MAX_READING_MS = 6000L
     }
 
     private class Element(val node: AccessibilityNodeInfo, val label: String, val kind: String, val bounds: Rect)
 
     @Volatile
     private var lastChangeAt = 0L
+
+    @Volatile
+    private var readUntil = 0L
 
     // The elements of the last reading. The model names them by their number.
     @Volatile
@@ -76,6 +81,7 @@ class AiriAccessibilityService : AccessibilityService() {
         result.put("locked", locked)
         val found = ArrayList<Element>()
         var app = ""
+        readUntil = SystemClock.uptimeMillis() + MAX_READING_MS
         if (!locked) {
             for (root in readableRoots()) {
                 if (app.isEmpty()) app = root.packageName?.toString().orEmpty()
@@ -89,7 +95,7 @@ class AiriAccessibilityService : AccessibilityService() {
         result.put("app", appLabel(app))
         result.put("packageName", app)
         result.put("elements", list)
-        result.put("truncated", found.size >= limit)
+        result.put("truncated", found.size >= limit || SystemClock.uptimeMillis() > readUntil)
         return result
     }
 
@@ -191,7 +197,7 @@ class AiriAccessibilityService : AccessibilityService() {
     }
 
     private fun collect(node: AccessibilityNodeInfo, out: MutableList<Element>, limit: Int, depth: Int, insideLabelled: Boolean) {
-        if (out.size >= limit || depth > MAX_DEPTH || !node.isVisibleToUser) return
+        if (out.size >= limit || depth > MAX_DEPTH || SystemClock.uptimeMillis() > readUntil || !node.isVisibleToUser) return
         val interactive = node.isClickable || node.isEditable || node.isCheckable
         val own = ownLabel(node)
         val label = if (interactive && own.isEmpty()) childLabels(node) else own
@@ -230,7 +236,7 @@ class AiriAccessibilityService : AccessibilityService() {
     private fun childLabels(node: AccessibilityNodeInfo): String {
         val parts = ArrayList<String>()
         fun visit(current: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 8 || parts.size >= 6) return
+            if (depth > 8 || parts.size >= 6 || SystemClock.uptimeMillis() > readUntil) return
             for (index in 0 until current.childCount) {
                 val child = current.getChild(index) ?: continue
                 ownLabel(child).takeIf { it.isNotEmpty() }?.let(parts::add)

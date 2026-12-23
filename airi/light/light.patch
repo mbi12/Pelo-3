@@ -17,7 +17,7 @@ index 93dc1d3..c84444c 100644
 +
 +`light/plugin.ts` leaves out what a phone assistant does not need: 3D, MMD, Spine and picture characters, speech recognition on the phone, the wake word, voiceprints, stickers, code colors, analytics and crash reports. Its stand-ins export the same names as the originals. `vite.config.ts` leaves out the pages of those features.
 diff --git a/apps/stage-pocket/android/README.md b/apps/stage-pocket/android/README.md
-index b7f37b1..c39c341 100644
+index b7f37b1..f0417d7 100644
 --- a/apps/stage-pocket/android/README.md
 +++ b/apps/stage-pocket/android/README.md
 @@ -75,12 +75,22 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
@@ -33,7 +33,7 @@ index b7f37b1..c39c341 100644
 -This is a stylized Canvas avatar, not a detached Live2D model renderer. To render a user's own Live2D model outside the app, a separate native model/runtime integration and model asset licensing/setup are required. Huawei EMUI may restrict background services; users may need to allow AIRI in App launch / battery management settings. Overlay permission and background execution are controlled by Android/EMUI and cannot be silently enabled by the app.
 +- A tap shows her buttons, a drag moves her, a double tap opens the app, and the microphone button starts and stops a voice call.
 +- A drawn girl (`AnimatedChibiView.kt`) stands in while the character loads or restarts.
-+- The service starts again after Android ends it, after a restart of the phone, and after an update. A page that is frozen for more than a minute is restarted. Three restarts in ten minutes stop this, and she then waits for a tap.
++- The service starts again after Android ends it, after a restart of the phone, and after an update. A page that is frozen for about a minute is restarted. Three restarts in ten minutes stop this, and she then waits for a tap.
 +- No app can stop Android or EMUI from closing it. *Force stop* always closes it. On Huawei, *App launch > AIRI > Manage manually* with all three switches on is the setting that matters most.
  
 +## Phone control
@@ -481,7 +481,7 @@ index c8f3040..0000000
 -    }
 -}
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-index 8a21d20..d524ec8 100644
+index 8a21d20..bc46122 100644
 --- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 @@ -1,8 +1,10 @@
@@ -495,13 +495,16 @@ index 8a21d20..d524ec8 100644
  import android.os.SystemClock
  import android.view.ViewGroup
  import android.webkit.RenderProcessGoneDetail
-@@ -28,16 +30,37 @@ class MainActivity : BridgeActivity() {
+@@ -28,16 +30,40 @@ class MainActivity : BridgeActivity() {
  
          // Kept outside the activity, which is created again after the renderer is lost.
          private var lastRendererLossAt = 0L
 +
-+        /** Set on a start that only brings the companion back, so the app stays behind what the owner does now. */
-+        internal const val BEHIND = "behind"
++        /**
++         * When the companion started the app only to get her back, so the app stays behind what the owner does now.
++         * Not an extra of the intent: after a kill, Android builds the activity again with its old intent.
++         */
++        internal var behindRequestedAt = 0L
 +
 +        internal var current: MainActivity? = null
 +            private set
@@ -517,8 +520,8 @@ index 8a21d20..d524ec8 100644
      private var webSocketBridge: HostWebSocketBridge? = null
  
 +    override fun onCreate(savedInstanceState: Bundle?) {
-+        startBehind = savedInstanceState == null && intent.getBooleanExtra(BEHIND, false)
-+        intent.removeExtra(BEHIND)
++        startBehind = behindRequestedAt != 0L && SystemClock.elapsedRealtime() - behindRequestedAt < 15_000
++        behindRequestedAt = 0L
 +        super.onCreate(savedInstanceState)
 +        current = this
 +        if (startBehind) moveTaskToBack(true)
@@ -533,7 +536,7 @@ index 8a21d20..d524ec8 100644
          super.load()
  
          val bridge = bridge ?: return
-@@ -56,19 +79,53 @@ class MainActivity : BridgeActivity() {
+@@ -56,19 +82,53 @@ class MainActivity : BridgeActivity() {
  
      override fun onResume() {
          super.onResume()
@@ -587,7 +590,7 @@ index 8a21d20..d524ec8 100644
      internal fun evaluateJavascriptForTesting(script: String, callback: (String?) -> Unit) {
          bridge?.webView?.let { webView ->
              webView.post {
-@@ -117,14 +174,17 @@ class MainActivity : BridgeActivity() {
+@@ -117,14 +177,17 @@ class MainActivity : BridgeActivity() {
              val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
              lastRendererLossAt = now
              // A screen that fails again at once would restart forever, so Android closes the app then.
