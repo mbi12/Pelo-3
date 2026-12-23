@@ -30,6 +30,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -64,7 +65,8 @@ class CompanionService : Service() {
         private const val DEFAULT_HEIGHT = 300
         // Below this she would be so faint that nobody finds her again.
         private const val MIN_OPACITY = 20
-        private const val DOUBLE_TAP_MS = 350L
+        // A second tap this soon belongs to the first one, so two quick taps do not start and stop her.
+        private const val SAME_TAP_MS = 350L
         private const val CONTROLS_MS = 8000L
 
         @Volatile
@@ -346,8 +348,8 @@ class CompanionService : Service() {
     fun setTalking(state: String) {
         badge.text = if (state == "listening") "\uD83D\uDC42" else "\uD83D\uDCAD"
         badge.visibility = if (state == "off") View.GONE else View.VISIBLE
-        touch.contentDescription = if (state == "off") "AIRI. Tap twice to talk to her, tap once to change her, drag to move her."
-        else "AIRI is $state. Tap twice to stop her."
+        touch.contentDescription = if (state == "off") "AIRI. Tap to talk to her, hold to change her, drag to move her."
+        else "AIRI is $state. Tap to stop her."
     }
 
     private fun toggleTalk() {
@@ -441,7 +443,7 @@ class CompanionService : Service() {
         resize()
     }
 
-    // One tap on her opens this. It has its own window, because a slider must not move while she grows.
+    // Holding her opens this. It has its own window, because a slider must not move while she grows.
     private fun buildControls() {
         controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -541,7 +543,13 @@ class CompanionService : Service() {
         var startX = 0
         var startY = 0
         var dragged = false
+        var held = false
         var lastTap = 0L
+        val hold = Runnable {
+            held = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            showControls(true)
+        }
         setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -550,35 +558,35 @@ class CompanionService : Service() {
                     startX = fromLeft
                     startY = fromBottom
                     dragged = false
+                    held = false
+                    main.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (dragged || abs(dx) > slop || abs(dy) > slop) {
                         dragged = true
+                        main.removeCallbacks(hold)
                         fromLeft = startX + dx.toInt()
                         fromBottom = startY - dy.toInt()
                         place()
                     }
                 }
-                MotionEvent.ACTION_UP -> if (dragged) {
-                    prefs.edit().putInt("x", fromLeft).putInt("y", fromBottom).apply()
-                } else if (event.eventTime - lastTap < DOUBLE_TAP_MS) {
-                    lastTap = 0L
-                    main.removeCallbacks(singleTap)
-                    toggleTalk()
-                } else {
-                    lastTap = event.eventTime
-                    // The second tap may still come.
-                    main.postDelayed(singleTap, DOUBLE_TAP_MS)
-                    doll.wave()
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(hold)
+                    if (dragged) {
+                        prefs.edit().putInt("x", fromLeft).putInt("y", fromBottom).apply()
+                    } else if (!held && event.eventTime - lastTap > SAME_TAP_MS) {
+                        lastTap = event.eventTime
+                        doll.wave()
+                        toggleTalk()
+                    }
                 }
+                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(hold)
             }
             true
         }
     }
-
-    private val singleTap = Runnable { if (web == null) openApp() else showControls(controls.parent == null) }
 
     private val hideControls = Runnable { showControls(false) }
 
@@ -588,6 +596,8 @@ class CompanionService : Service() {
             if (controls.parent != null) runCatching { windows.removeViewImmediate(controls) }
             return
         }
+        main.postDelayed(hideControls, CONTROLS_MS)
+        if (controls.parent != null) return
         sizeBar.max = maxHeight() - MIN_HEIGHT
         sizeBar.progress = shownHeight() - MIN_HEIGHT
         opacityBar.max = 100 - MIN_OPACITY
@@ -604,7 +614,6 @@ class CompanionService : Service() {
             y = dp(12)
         }
         runCatching { windows.addView(controls, place) }.onFailure { Log.w(TAG, "Her controls could not open", it) }
-        main.postDelayed(hideControls, CONTROLS_MS)
     }
 
     // Above her while there is room. Otherwise at the bottom, where it can cover her legs but never her face.

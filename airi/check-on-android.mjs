@@ -145,10 +145,10 @@ const CONTROLS = 'AIRI controls'
 const middle = () => { const [l, t, r, b] = frame() ?? [0, 0, 0, 0]; return `${Math.round((l + r) / 2)} ${Math.round((t + b) / 2)}` }
 const height = () => { const f = frame(); return f ? f[3] - f[1] : 0 }
 
-/** One tap on her opens her controls. Then the finger moves on a slider: row 0 is her size, row 1 her opacity. */
+/** Holding her opens her controls. Then the finger moves on a slider: row 0 is her size, row 1 her opacity. */
 async function slide(row, from, to) {
   if (!frame(CONTROLS))
-    shell(`input tap ${middle()}`)
+    shell(`input swipe ${middle()} ${middle()} 1500`)
   const box = await until(() => frame(CONTROLS), 15)
   if (!box)
     return false
@@ -168,21 +168,16 @@ const closed = !frame(CONTROLS)
 await slide(0, 0, 1)
 const largeHeight = height()
 photo('largest')
-report(opensControls && closed && smallHeight > 0 && smallHeight < firstHeight && largeHeight > firstHeight, 'one tap opens her controls, and she gets smaller and larger', `height ${firstHeight} -> ${smallHeight} -> ${largeHeight}, controls close by themselves: ${closed}`)
+report(opensControls && closed && smallHeight > 0 && smallHeight < firstHeight && largeHeight > firstHeight, 'holding her opens her controls, and she gets smaller and larger', `height ${firstHeight} -> ${smallHeight} -> ${largeHeight}, controls close by themselves: ${closed}`)
 await sleep(10)
 
 if (!oldEngine) {
   await page(`(() => { const c = window.__airiCompanion; const toggle = c.toggleTalk; window.talks = 0; c.toggleTalk = () => { window.talks++; toggle() } })()`).catch(() => {})
-  // Each tap is a process of its own, so two of them do not always come fast enough.
-  const talks = await until(async () => {
-    const at = middle()
-    shell(`input tap ${at} & sleep 0.12; input tap ${at}; wait`)
-    await sleep(1)
-    return page('window.talks').catch(() => 0)
-  }, 60)
+  shell(`input tap ${middle()}`)
+  const talks = await until(() => page('window.talks').catch(() => 0), 10)
   await sleep(1)
-  photo('two-taps')
-  report(talks > 0, 'two taps start listening', `reached her ${talks} times`)
+  photo('one-tap')
+  report(talks === 1 && !frame(CONTROLS), 'one tap makes her listen and opens no controls', `reached her ${talks} times, controls ${frame(CONTROLS)}`)
   await page(`Capacitor.Plugins.FloatingCompanion.say({ text: '' }).then(() => Capacitor.Plugins.FloatingCompanion.setTalking({ state: 'listening' }))`).catch(() => {})
   await sleep(2)
   photo('listening')

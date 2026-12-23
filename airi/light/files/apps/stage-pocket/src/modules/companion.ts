@@ -2,16 +2,19 @@ import type { StreamingAssistantMessage } from '@proj-airi/stage-ui/types/chat'
 
 import { Capacitor } from '@capacitor/core'
 import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
+import { onProviderWait } from '@proj-airi/stage-ui/libs/provider-wait'
 import { useLlmToolsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/tools'
 import { useLlmToolsetPromptsStore } from '@proj-airi/stage-ui/stores/ai/chat-llm/toolset-prompts'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
 import { useChatStreamStore } from '@proj-airi/stage-ui/stores/chat/stream-store'
 import { useStartupResourcesStore } from '@proj-airi/stage-ui/stores/startup-resources'
+import { useVoiceStore } from '@proj-airi/stage-ui/stores/voice'
 import { useVoiceCallStore } from '@proj-airi/stage-ui/stores/voice-call'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { prepareDeviceSpeech } from './device-speech'
 import { FloatingCompanion } from './floating-companion'
 import { PhoneControl } from './phone-control'
 import { createPhoneControlTools, PHONE_TOOLSET_PROMPT } from './phone-control-tools'
@@ -60,6 +63,7 @@ export function useCompanion() {
   const session = useChatSessionStore()
   const stream = useChatStreamStore()
   const call = useVoiceCallStore()
+  const voice = useVoiceStore()
   const wantsToTalk = useDeviceSetting('pocket.companion-talking', false)
   const introduced = useDeviceSetting('pocket.companion-introduced', false)
 
@@ -114,6 +118,8 @@ export function useCompanion() {
   const sessionTurns = computed(() => chat.activeTurns.filter(turn => turn.sessionId === session.activeSessionId))
 
   async function startTalking() {
+    // The phone's voice helps when the online one is slow, and its engine needs a moment to start.
+    prepareDeviceSpeech()
     const failure = await call.start()
     wantsToTalk.value = !failure
     if (failure)
@@ -122,20 +128,35 @@ export function useCompanion() {
       say('I am listening.', 2500)
   }
 
-  /** Two taps on her. They also stop what she does on the phone, so the user always has a way to stop her. */
+  /** One tap on her. She listens, also when she was talking or using the phone. When she only listens, she stops. */
   function toggleTalk() {
-    if (!call.active && !sessionTurns.value.length) {
-      void startTalking()
-      return
-    }
-    wantsToTalk.value = false
-    call.hangUp()
+    const speaking = voice.activeTurns.filter(turn => turn.sessionId === session.activeSessionId)
+    const busy = speaking.length > 0 || sessionTurns.value.length > 0
+    if (speaking.length)
+      void voice.interrupt(speaking, 'tap').done.catch(() => {})
     for (const turn of sessionTurns.value)
       void chat.cancelTurn({ sessionId: turn.sessionId, turnId: turn.turnId })
     say('')
+    if (!call.active) {
+      void startTalking()
+    }
+    else if (busy) {
+      say('I am listening.', 2500)
+    }
+    else {
+      wantsToTalk.value = false
+      call.hangUp()
+    }
   }
 
-  watch([() => call.active, () => sessionTurns.value.length > 0], ([listening, thinking]) => {
+  // Without this a full free limit looks like a girl who is just slow.
+  onProviderWait((error, delayMs) => {
+    if (companionMode.value)
+      say(`${(error as { status?: number }).status === 429 ? 'Your AI key reached its limit for now.' : 'The AI service is busy.'} I try again in ${Math.ceil(delayMs / 1000)} s.`, delayMs + 2000)
+  })
+
+  // She understands what was said before the chat model thinks, and the sign shows that at once.
+  watch([() => call.active, () => sessionTurns.value.length > 0 || (call.active && voice.state?.phase === 'finalizing')], ([listening, thinking]) => {
     void FloatingCompanion.setTalking({ state: thinking ? 'thinking' : listening ? 'listening' : 'off' }).catch(() => {})
   }, { immediate: true })
 
