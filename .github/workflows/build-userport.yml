@@ -1,0 +1,77 @@
+name: Build User Port APK
+
+# Builds the user-supplied Huawei P40 / EMUI 12 source port (userport/) exactly
+# as provided: no source edits, no manifest patching, no re-signing. The APK
+# and the Gradle log are pushed to the `userport-latest` branch so they can be
+# fetched and uploaded to Google Drive.
+
+on:
+  push:
+    branches: ["arena/**"]
+    paths:
+      - "userport/**"
+      - ".github/workflows/build-userport.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-userport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build user port debug APK
+        working-directory: userport
+        # Never fail the step here: the publish step below must always run so
+        # the Gradle log (and any APK) reaches the userport-latest branch.
+        run: |
+          set +e
+          ./gradlew assembleDebug --console=plain 2>&1 | tee "$RUNNER_TEMP/build-userport.log"
+          echo "${PIPESTATUS[0]}" > "$RUNNER_TEMP/gradle-exit.txt"
+
+      - name: Publish APK and log to userport-latest branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp -v userport/app/build/outputs/apk/debug/*.apk "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/build-userport.log" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          cp -v "$RUNNER_TEMP/gradle-exit.txt" "$RUNNER_TEMP/apk/" 2>/dev/null || true
+          ls -lh "$RUNNER_TEMP/apk/" || true
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin userport-latest || true
+          if git show-ref --verify --quiet refs/remotes/origin/userport-latest; then
+            git checkout -B userport-latest origin/userport-latest
+          else
+            git checkout --orphan userport-latest
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          rm -rf apk
+          mkdir -p apk
+          cp -v "$RUNNER_TEMP/apk/"* apk/ 2>/dev/null || true
+          git add -A apk
+          if git diff --cached --quiet; then
+            echo "Nothing new to publish."
+          else
+            git commit -m "User port build run ${GITHUB_RUN_ID} (gradle exit $(cat "$RUNNER_TEMP/gradle-exit.txt" 2>/dev/null || echo '?'))"
+            git push origin HEAD:userport-latest
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: droid-userport-debug-apk
+          path: userport/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore

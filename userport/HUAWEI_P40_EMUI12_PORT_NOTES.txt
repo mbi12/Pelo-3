@@ -1,0 +1,31 @@
+DROID — Huawei P40 / EMUI 12 compatibility source port
+======================================================
+
+Target baseline
+--------------
+Huawei P40 with EMUI 12 commonly runs Android 10 / API 29. This source port
+lowers declared minimum to API 29 and target SDK to 32, with guards/fallbacks
+for selected newer Android APIs.
+
+Modified files
+--------------
+1. app/build.gradle.kts — minSdk 34 to 29; targetSdk 37 to 32. ARM64 remains.
+2. MainActivity.kt — POST_NOTIFICATIONS request only on Android 13+ (API 33).
+3. SetupScreen.kt — notification permission request guarded API 33+; local network remains API 37+.
+4. Later.kt — exact alarm methods guarded API 31+; uses idle alarm fallback on older OS.
+5. AgentService.kt — catches Exception instead of directly referencing a newer Android exception type.
+6. Language.kt — LocaleConfig only on API 34+; older Android gets an English fallback and config-based language switch.
+
+Testing status and cautions
+---------------------------
+Initial source port only; NOT a verified production build. The project uses very recent Android Gradle Plugin,
+Kotlin, AndroidX/Compose, Sherpa ONNX and native C/C++. Lowering minSdk does not guarantee all dependencies
+or runtime APIs support API 29. Assistant, manifest/service behavior, helper setup, Huawei background restrictions,
+and native libraries still need build/device testing and logcat-driven fixes.
+
+Build from project root with JDK 17, matching Android SDK/NDK and internet access for Sherpa ONNX download:
+    ./gradlew assembleDebug
+ARM64 APK should be in app/build/outputs/apk/debug/ (possibly an ABI subfolder). Verify build and launch on EMUI 12.
+
+APK won't have the original developer's signing key. If Android reports a signature conflict, uninstall old version
+first; that can erase app data.
