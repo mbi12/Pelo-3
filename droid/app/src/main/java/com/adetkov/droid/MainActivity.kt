@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        startupCrash = readStartupCrash(application as DroidApp)
+        startupCrash = readLaunchFailure(application as DroidApp)
         if (savedInstanceState == null) request = parse(intent)
         testEnroll(intent)
         setContent {
@@ -186,10 +186,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Reads (and deletes) the crash log a fatal launch crash left, so it shows once. Null if none. */
-private fun readStartupCrash(app: DroidApp): String? {
-    val file = java.io.File(app.filesDir, "startup-crash.log")
-    return runCatching { file.takeIf { it.isFile }?.readText()?.also { file.delete() } }.getOrNull()
+/**
+ * Why the previous launch did not open, if it did not: the crash log a fatal (main-thread) crash left, or — when a
+ * launch marker is still there but no crash was recorded — a note that the process died before its first screen
+ * without a Java crash (a native crash, or a hang). The marker itself is cleared only once the first frame has
+ * drawn (see Root). Null when the previous launch opened fine.
+ */
+private fun readLaunchFailure(app: DroidApp): String? {
+    val crash = java.io.File(app.filesDir, "startup-crash.log")
+    val marker = java.io.File(app.filesDir, "launch-marker")
+    val crashText = runCatching { crash.takeIf { it.isFile }?.readText()?.also { crash.delete() } }.getOrNull()
+    return when {
+        crashText != null -> crashText
+        marker.isFile -> "Droid died before its first screen (last launch started ${runCatching { marker.readText() }.getOrNull()}).\n\n" +
+            "No Java crash was recorded, so this points to a native crash, or a hang before the UI. " +
+            "Please report this, with the build you installed."
+        else -> null
+    }
+}
+
+/** Clears the launch marker once the first frame has drawn: the launch opened. */
+private fun clearLaunchMarker(app: DroidApp) {
+    runCatching { java.io.File(app.filesDir, "launch-marker").delete() }
 }
 
 /**
@@ -251,6 +269,8 @@ private fun Root(request: Request?, modifier: Modifier) {
     var needVoice by remember { mutableStateOf(false) }
     var snack by remember { mutableStateOf<Snack?>(null) }
     LaunchedEffect(snack) { if (snack != null) { delay(8000); snack = null } }
+    // The first frame has drawn: this launch opened, so the launch marker goes.
+    LaunchedEffect(Unit) { clearLaunchMarker(app) }
     // Stop tapped, the run not gone yet: the chat and when that run started (a new message after it is a new run, whose
     // Stop works again)
     var stopping by remember { mutableStateOf(mapOf<String, Long>()) }

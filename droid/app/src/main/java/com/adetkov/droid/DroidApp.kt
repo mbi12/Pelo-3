@@ -61,6 +61,16 @@ class DroidApp : Application() {
         }
     }
 
+    /**
+     * Earliest possible point: a marker in filesDir, cleared only once the first frame has drawn (see Root). If the
+     * process dies before that — a native crash, a hang, a constructor failure — the marker is still there on the
+     * next launch, so the app can say it died before opening even when no Java crash was recorded.
+     */
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        runCatching { java.io.File(base.filesDir, LAUNCH_MARKER).writeText("${java.util.Date()}") }
+    }
+
     override fun onCreate() {
         super.onCreate()
         installErrorHandlers()
@@ -134,5 +144,6 @@ class DroidApp : Application() {
     private companion object {
         const val KEEP_VOICE_MATCH_MS = 5 * 60_000L
         const val CRASH_LOG = "startup-crash.log"
+        const val LAUNCH_MARKER = "launch-marker"
     }
 }
