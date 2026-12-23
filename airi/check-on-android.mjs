@@ -103,10 +103,21 @@ async function hears(title) {
 }
 
 // Lets the test end the app the way that Android does.
-adb('root')
-await sleep(4)
-adb('wait-for-device')
-adb('install', '-r', process.argv[2])
+// A fresh emulator can still drop the connection or refuse the install for a while.
+for (let attempt = 1; ; attempt++) {
+  try {
+    adb('root')
+    await sleep(4)
+    adb('wait-for-device')
+    adb('install', '-r', process.argv[2])
+    break
+  }
+  catch (error) {
+    if (attempt === 6)
+      throw error
+    await sleep(15)
+  }
+}
 shell('settings put global window_animation_scale 0; settings put system screen_off_timeout 1800000; input keyevent 82')
 shell(`appops set ${APP} SYSTEM_ALERT_WINDOW allow`)
 for (const name of ['RECORD_AUDIO', 'READ_CONTACTS', 'CALL_PHONE', 'POST_NOTIFICATIONS'])
