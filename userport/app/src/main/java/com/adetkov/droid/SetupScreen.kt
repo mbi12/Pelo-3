@@ -214,9 +214,9 @@ fun SetupScreen(setup: Setup, firstRun: Boolean, onClose: () -> Unit) {
 private fun rememberWithPermissions(): (() -> Unit) -> Unit {
     var after by remember { mutableStateOf<(() -> Unit)?>(null) }
     val ctx = LocalContext.current
+    val supportsNotificationsPermission = android.os.Build.VERSION.SDK_INT >= 33
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         val note = android.Manifest.permission.POST_NOTIFICATIONS
-        val supportsNotificationsPermission = android.os.Build.VERSION.SDK_INT >= 33
         // Turned down for good (twice, and Android won't ask again): the switch is in Droid's notification settings
         if (supportsNotificationsPermission && granted[note] == false && (ctx as? android.app.Activity)?.shouldShowRequestPermissionRationale(note) == false) {
             after = null
