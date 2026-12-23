@@ -72,6 +72,9 @@ class DroidApp : Application() {
      */
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        // The handler goes here, not onCreate: an activity can die during creation (before onCreate runs), and its
+        // crash should still be recorded for the next launch to show.
+        installErrorHandlers()
         runCatching {
             val marker = java.io.File(base.filesDir, LAUNCH_MARKER)
             launchMarkerPreExisted = marker.isFile
@@ -86,7 +89,6 @@ class DroidApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        installErrorHandlers()
         Strings.app = this
         prefs = Prefs(this).also { it.applyTheme() }
         store = Store(filesDir.resolve("conversations.json"))
