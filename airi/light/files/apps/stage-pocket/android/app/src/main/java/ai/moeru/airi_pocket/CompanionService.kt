@@ -368,6 +368,7 @@ class CompanionService : Service() {
         val moved = java.util.concurrent.CountDownLatch(1)
         main.post {
             showControls(false)
+            var wait = 60L
             val place = IntArray(2).also(root::getLocationOnScreen)
             val area = Rect(place[0], place[1], place[0] + root.width, place[1] + root.height)
             if (root.visibility == View.VISIBLE && area.contains(x.toInt(), y.toInt())) {
@@ -380,11 +381,13 @@ class CompanionService : Service() {
                     params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                     params.alpha = 0.7f
                     main.removeCallbacks(touchableAgain)
-                    main.postDelayed(touchableAgain, 800)
+                    main.postDelayed(touchableAgain, 1000)
+                    // Android needs longer to apply this than to move her.
+                    wait = 250
                 }
                 place()
             }
-            main.postDelayed(moved::countDown, 60)
+            main.postDelayed(moved::countDown, wait)
         }
         moved.await(600, java.util.concurrent.TimeUnit.MILLISECONDS)
     }

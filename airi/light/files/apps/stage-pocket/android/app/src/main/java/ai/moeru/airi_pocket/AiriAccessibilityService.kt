@@ -337,6 +337,7 @@ class AiriAccessibilityService : AccessibilityService() {
             override fun onCancelled(description: GestureDescription?) = finished.countDown()
         }, null)
         if (accepted) finished.await(durationMs + 2000, TimeUnit.MILLISECONDS)
+        Log.i("AiriCompanion", "Touch from ${startX.toInt()},${startY.toInt()} to ${endX.toInt()},${endY.toInt()}: accepted $accepted, completed $completed")
         return accepted && completed
     }
 }
