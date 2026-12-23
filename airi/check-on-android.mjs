@@ -140,9 +140,75 @@ await onHomeScreen('she moves to the home screen', 60)
 
 await hears('she hears on the home screen')
 
+const dp = Number(shell('wm density').match(/\d+/g).at(-1)) / 160
+const CONTROLS = 'AIRI controls'
+const middle = () => { const [l, t, r, b] = frame() ?? [0, 0, 0, 0]; return `${Math.round((l + r) / 2)} ${Math.round((t + b) / 2)}` }
+const height = () => { const f = frame(); return f ? f[3] - f[1] : 0 }
+
+/** One tap on her opens her controls. Then the finger moves on a slider: row 0 is her size, row 1 her opacity. */
+async function slide(row, from, to) {
+  if (!frame(CONTROLS))
+    shell(`input tap ${middle()}`)
+  const box = await until(() => frame(CONTROLS), 15)
+  if (!box)
+    return false
+  const x = share => Math.round(box[0] + 92 * dp + share * (box[2] - box[0] - 122 * dp))
+  const y = Math.round(box[1] + (34 + 44 * row) * dp)
+  shell(`input swipe ${x(from)} ${y} ${x(to)} ${y} 1200`)
+  await sleep(3)
+  return true
+}
+
+const firstHeight = height()
+const opensControls = await slide(0, 0.4, 0)
+const smallHeight = height()
+photo('smallest')
+await sleep(10)
+const closed = !frame(CONTROLS)
+await slide(0, 0, 1)
+const largeHeight = height()
+photo('largest')
+report(opensControls && closed && smallHeight > 0 && smallHeight < firstHeight && largeHeight > firstHeight, 'one tap opens her controls, and she gets smaller and larger', `height ${firstHeight} -> ${smallHeight} -> ${largeHeight}, controls close by themselves: ${closed}`)
+await sleep(10)
+
+if (!oldEngine) {
+  await page(`(() => { const c = window.__airiCompanion; const toggle = c.toggleTalk; window.talks = 0; c.toggleTalk = () => { window.talks++; toggle() } })()`).catch(() => {})
+  // Each tap is a process of its own, so two of them do not always come fast enough.
+  const talks = await until(async () => {
+    const at = middle()
+    shell(`input tap ${at} & sleep 0.12; input tap ${at}; wait`)
+    await sleep(1)
+    return page('window.talks').catch(() => 0)
+  }, 60)
+  await sleep(1)
+  photo('two-taps')
+  report(talks > 0, 'two taps start listening', `reached her ${talks} times`)
+  await page(`Capacitor.Plugins.FloatingCompanion.say({ text: '' }).then(() => Capacitor.Plugins.FloatingCompanion.setTalking({ state: 'listening' }))`).catch(() => {})
+  await sleep(2)
+  photo('listening')
+  await page(`Capacitor.Plugins.FloatingCompanion.setTalking({ state: 'off' })`).catch(() => {})
+  await sleep(9)
+}
+
 // Phone control, through the same plugin that the tools use.
 const phone = expression => page(`(async () => { const P = Capacitor.Plugins.PhoneControl; return JSON.stringify(await (async () => { ${expression} })()) })()`, 40).catch(String)
 await page('window.stillTheSamePage = true').catch(() => {})
+
+// She is at her largest now and covers the point where this swipe starts. It must reach the home screen, not drag her.
+const place = String(frame())
+const swiped = await phone(`const l = async () => (await P.readScreen({ settle: true })).elements.map(x => x.label).join('|'); const a = await l(); await P.scroll({ direction: 'down' }); await new Promise(r => setTimeout(r, 1500)); return { before: a, after: await l() }`)
+photo('swipe-through-her')
+const labels = (() => { try { return JSON.parse(swiped) } catch { return {} } })()
+report(String(frame()) === place && !!labels.after && labels.before !== labels.after, 'her own touches go through her', `${place} -> ${frame()}\n${swiped.slice(0, 1200)}`)
+shell('input keyevent HOME')
+await sleep(2)
+
+await slide(0, 1, 0.4)
+const chosenHeight = height()
+await slide(1, 1, 0.2)
+photo('faint')
+await slide(1, 0.2, 1)
+await sleep(9)
 const opening = await phone(`const a = Date.now(); await P.openSettings({ page: 'main' }); return { openMs: Date.now() - a }`)
 const settings = await phone(`const a = Date.now(); const s = await P.readScreen({ settle: true }); return { readMs: Date.now() - a, ...s }`)
 report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', `${opening}\n${settings.slice(0, 1200)}`)
@@ -154,7 +220,6 @@ const asked = phone(`return await P.confirm({ text: 'Send the message?' })`)
 const box = await until(() => frame('AIRI question'), 30)
 await sleep(2)
 photo('question')
-const dp = Number(shell('wm density').match(/\d+/)[0]) / 160
 if (box)
   shell(`input tap ${Math.round(box[2] - 62 * dp)} ${Math.round(box[3] - 46 * dp)}`)
 report(/true/.test(await asked), 'she asks before she sends, and Yes allows it', `question at ${box}\n${await asked}`)
@@ -210,6 +275,7 @@ shell('input keyevent 82; wm dismiss-keyguard; input keyevent HOME')
 await onHomeScreen('she comes back after the phone restarts', 180)
 
 await hears('she hears after the phone restarts')
+report(chosenHeight > 0 && Math.abs(height() - chosenHeight) < 4, 'she keeps her size after the restart', `${chosenHeight} -> ${height()}`)
 
 const logAfterRestart = adb('logcat', '-d')
 writeFileSync('logcat.txt', `${log}\n--- after the restart ---\n${logAfterRestart}`)

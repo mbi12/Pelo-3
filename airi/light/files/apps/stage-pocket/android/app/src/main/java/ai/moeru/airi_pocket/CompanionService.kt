@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -37,6 +38,7 @@ import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.abs
 
@@ -56,7 +58,14 @@ class CompanionService : Service() {
         private const val HIDE = "ai.moeru.airi_pocket.HIDE_COMPANION"
         // The number of starts in ten minutes after which she waits for a tap, so a broken character cannot loop.
         private const val MAX_RELAUNCHES = 3
-        private val SIZES = listOf(120 to 190, 165 to 260, 220 to 345)
+        internal const val CONTROLS_TITLE = "AIRI controls"
+        // Her height in dp. The largest one also depends on the screen, see maxHeight.
+        private const val MIN_HEIGHT = 120
+        private const val DEFAULT_HEIGHT = 300
+        // Below this she would be so faint that nobody finds her again.
+        private const val MIN_OPACITY = 20
+        private const val DOUBLE_TAP_MS = 350L
+        private const val CONTROLS_MS = 8000L
 
         @Volatile
         var instance: CompanionService? = null
@@ -84,7 +93,8 @@ class CompanionService : Service() {
         private fun preferences(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }
 
-    private val handler = Handler(Looper.getMainLooper())
+    // Not named `handler`, `left` or `bottom`: inside a view builder those names mean the ones of the view.
+    private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { preferences(this) }
     private lateinit var windows: WindowManager
     private lateinit var params: WindowManager.LayoutParams
@@ -92,8 +102,12 @@ class CompanionService : Service() {
     private lateinit var stage: FrameLayout
     private lateinit var slot: FrameLayout
     private lateinit var doll: AnimatedChibiView
-    private lateinit var talkButton: TextView
+    private lateinit var figure: FrameLayout
+    private lateinit var badge: TextView
+    private lateinit var touch: View
     private lateinit var controls: LinearLayout
+    private lateinit var sizeBar: SeekBar
+    private lateinit var opacityBar: SeekBar
     private lateinit var bubble: LinearLayout
     private lateinit var bubbleText: TextView
     private lateinit var answers: LinearLayout
@@ -103,6 +117,12 @@ class CompanionService : Service() {
     private var questionWindow: Dialog? = null
     private val relaunches = ArrayDeque<Long>()
     private var pingSentAt = 0L
+    private var ready = false
+
+    // Where she stands and how tall she is, in pixels from the left and the bottom of the screen, and in dp.
+    private var fromLeft = 0
+    private var fromBottom = 0
+    private var tall = DEFAULT_HEIGHT
 
     /** True while the character's window belongs to this service and not to the app. */
     val holdsStage get() = web != null
@@ -127,8 +147,8 @@ class CompanionService : Service() {
         // While the app is in front she is already on the screen.
         if (MainActivity.inFront) root.visibility = View.GONE
         MainActivity.current?.handStageToCompanion()
-        handler.postDelayed(bringBackLater, 4000)
-        handler.postDelayed(checkAliveLater, 30_000)
+        main.postDelayed(bringBackLater, 4000)
+        main.postDelayed(checkAliveLater, 30_000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -143,21 +163,26 @@ class CompanionService : Service() {
 
     // The app left the list of recent apps. The window stays, and she comes back into it.
     override fun onTaskRemoved(rootIntent: Intent?) {
-        handler.postDelayed(bringBackLater, 1500)
+        main.postDelayed(bringBackLater, 1500)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        place()
+        showControls(false)
+        fromLeft = prefs.getInt("x", fromLeft)
+        fromBottom = prefs.getInt("y", fromBottom)
+        tall = prefs.getInt("height", DEFAULT_HEIGHT)
+        resize()
     }
 
     override fun onDestroy() {
         instance = null
-        handler.removeCallbacksAndMessages(null)
+        main.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(screenReceiver) }
         answer(false)
         MainActivity.current?.takeStageBack()
         dropStage()
+        showControls(false)
         runCatching { windows.removeView(root) }
         super.onDestroy()
     }
@@ -167,6 +192,7 @@ class CompanionService : Service() {
     fun holdStage(view: WebView) {
         (view.parent as? ViewGroup)?.removeView(view)
         web = view
+        ready = false
         pingSentAt = 0
         slot.removeAllViews()
         // Hidden until the page says that only the character shows, so its menus never flash on the home screen.
@@ -191,6 +217,7 @@ class CompanionService : Service() {
     fun dropStage() {
         slot.removeAllViews()
         web = null
+        ready = false
         pingSentAt = 0
         doll.visibility = View.VISIBLE
     }
@@ -199,11 +226,12 @@ class CompanionService : Service() {
     fun lostStage() {
         dropStage()
         root.visibility = View.VISIBLE
-        handler.postDelayed(bringBackLater, 1500)
+        main.postDelayed(bringBackLater, 1500)
     }
 
     fun setReady(ready: Boolean) {
         if (web == null) return
+        this.ready = ready
         slot.animate().alpha(if (ready) 1f else 0f).setDuration(200).start()
         doll.visibility = if (ready) View.GONE else View.VISIBLE
         if (ready) relaunches.clear()
@@ -218,7 +246,7 @@ class CompanionService : Service() {
 
     // Starts the app again behind the home screen when nothing draws her. The app goes to the back at once, see MainActivity.
     private fun bringBack() {
-        handler.removeCallbacks(bringBackLater)
+        main.removeCallbacks(bringBackLater)
         if (web != null || MainActivity.current != null || instance !== this) return
         root.visibility = View.VISIBLE
         val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -239,7 +267,7 @@ class CompanionService : Service() {
 
     // A frozen page answers nothing. Ending its engine makes MainActivity build a new one.
     private fun checkAlive() {
-        handler.postDelayed(checkAliveLater, 15_000)
+        main.postDelayed(checkAliveLater, 15_000)
         val view = web ?: return
         if (!(getSystemService(POWER_SERVICE) as PowerManager).isInteractive) {
             pingSentAt = 0
@@ -260,7 +288,7 @@ class CompanionService : Service() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            handler.postDelayed(bringBackLater, 1000)
+            main.postDelayed(bringBackLater, 1000)
         }
     }
 
@@ -271,7 +299,7 @@ class CompanionService : Service() {
     /** Shows text above her. It hides after [hideAfterMs], or stays when that is 0. An open question stays instead. */
     fun say(text: String, hideAfterMs: Long) {
         if (question != null) return
-        handler.removeCallbacks(hideBubble)
+        main.removeCallbacks(hideBubble)
         if (text.isBlank()) {
             bubble.visibility = View.GONE
             return
@@ -279,7 +307,7 @@ class CompanionService : Service() {
         bubbleText.text = text
         answers.visibility = View.GONE
         bubble.visibility = View.VISIBLE
-        if (hideAfterMs > 0) handler.postDelayed(hideBubble, hideAfterMs)
+        if (hideAfterMs > 0) main.postDelayed(hideBubble, hideAfterMs)
     }
 
     private val hideBubble = Runnable { if (question == null) bubble.visibility = View.GONE }
@@ -287,19 +315,19 @@ class CompanionService : Service() {
     /** Asks the owner to allow an action. No answer in time means no. */
     fun ask(text: String, done: (Boolean) -> Unit) {
         answer(false)
-        handler.removeCallbacks(hideBubble)
+        main.removeCallbacks(hideBubble)
         question = done
         // Some screens, such as the Android settings, hide windows over other apps. They cannot hide this one.
         questionWindow = AiriAccessibilityService.instance?.showQuestion(text, ::answer)
         if (questionWindow != null) {
             bubble.visibility = View.GONE
-            handler.postDelayed(noAnswer, 60_000)
+            main.postDelayed(noAnswer, 60_000)
             return
         }
         bubbleText.text = text
         answers.visibility = View.VISIBLE
         bubble.visibility = View.VISIBLE
-        handler.postDelayed(noAnswer, 60_000)
+        main.postDelayed(noAnswer, 60_000)
     }
 
     private val noAnswer = Runnable { answer(false) }
@@ -307,43 +335,64 @@ class CompanionService : Service() {
     private fun answer(allowed: Boolean) {
         val done = question ?: return
         question = null
-        handler.removeCallbacks(noAnswer)
+        main.removeCallbacks(noAnswer)
         questionWindow?.let { runCatching { it.dismiss() } }
         questionWindow = null
         bubble.visibility = View.GONE
         done(allowed)
     }
 
+    /** A small sign beside her head shows that she listens or thinks. */
     fun setTalking(state: String) {
-        talkButton.text = when (state) {
-            "listening" -> "\uD83D\uDC42"
-            "thinking" -> "\uD83D\uDCAD"
-            else -> "\uD83C\uDFA4"
+        badge.text = if (state == "listening") "\uD83D\uDC42" else "\uD83D\uDCAD"
+        badge.visibility = if (state == "off") View.GONE else View.VISIBLE
+        touch.contentDescription = if (state == "off") "AIRI. Tap twice to talk to her, tap once to change her, drag to move her."
+        else "AIRI is $state. Tap twice to stop her."
+    }
+
+    private fun toggleTalk() {
+        showControls(false)
+        when {
+            web == null -> openApp()
+            ready -> tell("toggleTalk()")
+            else -> say("One moment, I am still waking up.", 3000)
         }
-        talkButton.contentDescription = if (state == "off") "Talk to AIRI" else "Stop talking to AIRI"
-        talkButton.background = pill(if (state == "off") Color.argb(200, 40, 40, 52) else Color.rgb(219, 68, 122))
     }
 
     // endregion
 
     // region The window
 
-    /** Moves her away when a touch for another app would land on her. */
+    /** Makes room when a touch for another app would land on her. */
     fun stepAside(x: Float, y: Float) {
         val moved = java.util.concurrent.CountDownLatch(1)
-        handler.post {
+        main.post {
+            showControls(false)
             val place = IntArray(2).also(root::getLocationOnScreen)
             val area = Rect(place[0], place[1], place[0] + root.width, place[1] + root.height)
             if (root.visibility == View.VISIBLE && area.contains(x.toInt(), y.toInt())) {
-                val screen = resources.displayMetrics
-                if (x < screen.widthPixels / 2) params.x = screen.widthPixels - root.width else params.x = 0
-                // On the same side a wide bubble can still cover the point, so she also moves up or down.
-                if (root.width > screen.widthPixels / 2) params.y = if (y > screen.heightPixels / 2) screen.heightPixels - root.height else 0
+                val screen = resources.displayMetrics.widthPixels
+                if (root.width <= screen / 2) {
+                    fromLeft = if (x < screen / 2) screen - stage.layoutParams.width else 0
+                } else {
+                    // Too wide to clear the point, so the touch goes through her for a moment. Android 12 and later
+                    // allow that only through a window with an opacity of at most 0.8.
+                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    params.alpha = 0.7f
+                    main.removeCallbacks(touchableAgain)
+                    main.postDelayed(touchableAgain, 800)
+                }
                 place()
             }
-            handler.postDelayed(moved::countDown, 60)
+            main.postDelayed(moved::countDown, 60)
         }
         moved.await(600, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private val touchableAgain = Runnable {
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        params.alpha = 1f
+        place()
     }
 
     private fun buildWindow() {
@@ -355,12 +404,11 @@ class CompanionService : Service() {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // From the bottom, so she keeps her place while the bubble above her grows.
-            gravity = Gravity.BOTTOM or Gravity.START
             title = WINDOW_TITLE
-            x = prefs.getInt("x", dp(8))
-            y = prefs.getInt("y", dp(180))
         }
+        fromLeft = prefs.getInt("x", dp(8))
+        fromBottom = prefs.getInt("y", dp(120))
+        tall = prefs.getInt("height", DEFAULT_HEIGHT)
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         buildBubble()
@@ -371,22 +419,86 @@ class CompanionService : Service() {
         slot = FrameLayout(this)
         // The page is only a picture here. Describing it for AIRI's own accessibility service would slow her down.
         slot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        stage.addView(doll, FrameLayout.LayoutParams(dp(110), dp(127), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-        stage.addView(slot, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        stage.addView(touchLayer(), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        talkButton = round("", "") { tell("toggleTalk()") }
+        figure = FrameLayout(this)
+        figure.alpha = opacity() / 100f
+        figure.addView(doll)
+        figure.addView(slot)
+        stage.addView(figure, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        badge = TextView(this).apply {
+            textSize = 12f
+            gravity = Gravity.CENTER
+            background = pill(Color.rgb(219, 68, 122))
+        }
+        stage.addView(badge, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END))
+        touch = touchLayer()
+        stage.addView(touch, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setTalking("off")
-        stage.addView(talkButton, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM or Gravity.END))
+        root.addView(stage, LinearLayout.LayoutParams(0, 0))
+        buildControls()
+        resize()
+    }
 
-        controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        controls.addView(round("\u2328", "Write to AIRI") { openApp() }, small())
-        controls.addView(round("\u2922", "Change her size") { nextSize() }, small())
-        controls.addView(round("\u2715", "Hide AIRI") { setEnabled(this, false) }, small())
-        stage.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+    // One tap on her opens this. It has its own window, because a slider must not move while she grows.
+    private fun buildControls() {
+        controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.argb(245, 255, 255, 255))
+            }
+        }
+        val full = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        fun row(label: String, bar: SeekBar) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@CompanionService).apply {
+                text = label
+                textSize = 14f
+                setTextColor(Color.rgb(35, 35, 45))
+            }, LinearLayout.LayoutParams(dp(62), wrap))
+            addView(bar, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        sizeBar = slider("Her size", { showSize(MIN_HEIGHT + it) }) {
+            prefs.edit().putInt("height", tall).putInt("x", fromLeft).putInt("y", fromBottom).apply()
+            resize()
+        }
+        opacityBar = slider("Her opacity", { figure.alpha = (MIN_OPACITY + it) / 100f }) {
+            prefs.edit().putInt("opacity", MIN_OPACITY + opacityBar.progress).apply()
+        }
+        controls.addView(row("Size", sizeBar), LinearLayout.LayoutParams(full, wrap))
+        controls.addView(row("Opacity", opacityBar), LinearLayout.LayoutParams(full, wrap))
+        controls.addView(LinearLayout(this).apply {
+            addView(choice("Hide her", Color.rgb(95, 95, 110)) { setEnabled(this@CompanionService, false) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
+            addView(choice("Open AIRI", Color.rgb(219, 68, 122)) { openApp() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        }, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(6) })
+    }
 
-        root.addView(stage)
-        applySize()
+    private fun slider(name: String, change: (Int) -> Unit, save: () -> Unit) = SeekBar(this).apply {
+        contentDescription = name
+        progressTintList = ColorStateList.valueOf(Color.rgb(219, 68, 122))
+        thumbTintList = progressTintList
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(bar: SeekBar) = main.removeCallbacks(hideControls)
+
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) change(value)
+            }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                save()
+                main.postDelayed(hideControls, CONTROLS_MS)
+            }
+        })
+    }
+
+    private fun choice(label: String, color: Int, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = pill(color)
+        setOnClickListener { action() }
     }
 
     private fun buildBubble() {
@@ -396,18 +508,10 @@ class CompanionService : Service() {
             maxLines = 6
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        fun choice(label: String, color: Int, allowed: Boolean) = TextView(this).apply {
-            text = label
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = pill(color)
-            setOnClickListener { answer(allowed) }
-        }
         answers = LinearLayout(this).apply {
             setPadding(dp(8), 0, dp(8), dp(8))
-            addView(choice("No", Color.rgb(95, 95, 110), false), LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
-            addView(choice("Yes", Color.rgb(219, 68, 122), true), LinearLayout.LayoutParams(0, dp(42), 1f))
+            addView(choice("No", Color.rgb(95, 95, 110)) { answer(false) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
+            addView(choice("Yes", Color.rgb(219, 68, 122)) { answer(true) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         }
         bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -423,7 +527,6 @@ class CompanionService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun touchLayer() = View(this).apply {
-        contentDescription = "AIRI. Drag to move her, tap for her buttons, tap twice to open the app."
         val slop = ViewConfiguration.get(this@CompanionService).scaledTouchSlop
         var downX = 0f
         var downY = 0f
@@ -436,8 +539,8 @@ class CompanionService : Service() {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
-                    startX = params.x
-                    startY = params.y
+                    startX = fromLeft
+                    startY = fromBottom
                     dragged = false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -445,18 +548,21 @@ class CompanionService : Service() {
                     val dy = event.rawY - downY
                     if (dragged || abs(dx) > slop || abs(dy) > slop) {
                         dragged = true
-                        params.x = startX + dx.toInt()
-                        params.y = startY - dy.toInt()
+                        fromLeft = startX + dx.toInt()
+                        fromBottom = startY - dy.toInt()
                         place()
                     }
                 }
                 MotionEvent.ACTION_UP -> if (dragged) {
-                    prefs.edit().putInt("x", params.x).putInt("y", params.y).apply()
-                } else if (event.eventTime - lastTap < 350) {
-                    openApp()
+                    prefs.edit().putInt("x", fromLeft).putInt("y", fromBottom).apply()
+                } else if (event.eventTime - lastTap < DOUBLE_TAP_MS) {
+                    lastTap = 0L
+                    main.removeCallbacks(singleTap)
+                    toggleTalk()
                 } else {
                     lastTap = event.eventTime
-                    if (web == null) openApp() else showControls(controls.visibility != View.VISIBLE)
+                    // The second tap may still come.
+                    main.postDelayed(singleTap, DOUBLE_TAP_MS)
                     doll.wave()
                 }
             }
@@ -464,46 +570,91 @@ class CompanionService : Service() {
         }
     }
 
+    private val singleTap = Runnable { if (web == null) openApp() else showControls(controls.parent == null) }
+
     private val hideControls = Runnable { showControls(false) }
 
     private fun showControls(show: Boolean) {
-        handler.removeCallbacks(hideControls)
-        controls.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) handler.postDelayed(hideControls, 6000)
+        main.removeCallbacks(hideControls)
+        if (!show) {
+            if (controls.parent != null) runCatching { windows.removeViewImmediate(controls) }
+            return
+        }
+        sizeBar.max = maxHeight() - MIN_HEIGHT
+        sizeBar.progress = shownHeight() - MIN_HEIGHT
+        opacityBar.max = 100 - MIN_OPACITY
+        opacityBar.progress = opacity() - MIN_OPACITY
+        val place = WindowManager.LayoutParams(
+            dp(300),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            title = CONTROLS_TITLE
+            // On the free end of the screen, so she stays in view while she changes.
+            val low = fromBottom + stage.layoutParams.height / 2 < resources.displayMetrics.heightPixels / 2
+            gravity = (if (low) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
+            y = dp(24)
+        }
+        runCatching { windows.addView(controls, place) }.onFailure { Log.w(TAG, "Her controls could not open", it) }
+        main.postDelayed(hideControls, CONTROLS_MS)
     }
 
-    private fun nextSize() {
-        prefs.edit().putInt("size", (sizeIndex() + 1) % SIZES.size).apply()
-        applySize()
+    private fun opacity() = prefs.getInt("opacity", 100).coerceIn(MIN_OPACITY, 100)
+
+    // Room stays for her words above her.
+    private fun maxHeight() = (resources.displayMetrics.run { heightPixels / density } * 0.7f).toInt().coerceAtLeast(MIN_HEIGHT + 1)
+
+    private fun shownHeight() = tall.coerceIn(MIN_HEIGHT, maxHeight())
+
+    /** Shows her at another height while the finger is on the slider. The page only draws again at the end. */
+    private fun showSize(height: Int) {
+        val drawnWidth = slot.width
+        val drawnHeight = slot.height
+        val center = fromLeft + stage.layoutParams.width / 2
+        tall = height
+        layOut(center)
+        if (drawnHeight == 0) return
+        slot.layoutParams = FrameLayout.LayoutParams(drawnWidth, drawnHeight, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        slot.pivotX = drawnWidth / 2f
+        slot.pivotY = drawnHeight.toFloat()
+        slot.scaleX = stage.layoutParams.height / drawnHeight.toFloat()
+        slot.scaleY = slot.scaleX
+    }
+
+    /** Gives her the chosen size. */
+    private fun resize() {
+        layOut(fromLeft + stage.layoutParams.width / 2)
+        slot.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        slot.scaleX = 1f
+        slot.scaleY = 1f
+    }
+
+    // She is tall and narrow, so a narrow window leaves more of the screen free for touches.
+    private fun layOut(center: Int) {
+        val height = dp(shownHeight())
+        val width = height / 2
+        // At the first call the stage has no size yet, and `fromLeft` is already right.
+        if (stage.layoutParams.width > 0) fromLeft = center - width / 2
+        stage.layoutParams = LinearLayout.LayoutParams(width, height)
+        doll.layoutParams = FrameLayout.LayoutParams(width, width * 180 / 156, Gravity.BOTTOM)
         place()
-        showControls(true)
-    }
-
-    private fun sizeIndex() = prefs.getInt("size", 1).coerceIn(SIZES.indices)
-
-    private fun applySize() {
-        val (width, height) = SIZES[sizeIndex()]
-        stage.layoutParams = LinearLayout.LayoutParams(dp(width), dp(height))
     }
 
     private fun place() {
         val screen = resources.displayMetrics
-        params.x = params.x.coerceIn(0, (screen.widthPixels - stage.layoutParams.width).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (screen.heightPixels - stage.layoutParams.height).coerceAtLeast(0))
+        val width = stage.layoutParams.width
+        fromLeft = fromLeft.coerceIn(0, (screen.widthPixels - width).coerceAtLeast(0))
+        fromBottom = fromBottom.coerceIn(0, (screen.heightPixels - stage.layoutParams.height).coerceAtLeast(0))
+        // The window grows up and towards the middle of the screen when her words show, so she keeps her place.
+        val side = if (fromLeft + width / 2 > screen.widthPixels / 2) Gravity.RIGHT else Gravity.LEFT
+        params.gravity = Gravity.BOTTOM or side
+        params.x = if (side == Gravity.RIGHT) screen.widthPixels - fromLeft - width else fromLeft
+        params.y = fromBottom
+        root.gravity = side
         if (root.isAttachedToWindow) runCatching { windows.updateViewLayout(root, params) }
     }
-
-    private fun round(label: String, description: String, action: () -> Unit) = TextView(this).apply {
-        text = label
-        contentDescription = description
-        textSize = 17f
-        gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        background = pill(Color.argb(200, 40, 40, 52))
-        setOnClickListener { action() }
-    }
-
-    private fun small() = LinearLayout.LayoutParams(dp(36), dp(36)).apply { bottomMargin = dp(6) }
 
     private fun pill(color: Int) = GradientDrawable().apply {
         cornerRadius = dp(22).toFloat()

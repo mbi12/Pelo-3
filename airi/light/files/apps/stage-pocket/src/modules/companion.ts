@@ -122,7 +122,7 @@ export function useCompanion() {
       say('I am listening.', 2500)
   }
 
-  /** The round button at her feet. It also stops what she does on the phone, so the user always has a way to stop her. */
+  /** Two taps on her. They also stop what she does on the phone, so the user always has a way to stop her. */
   function toggleTalk() {
     if (!call.active && !sessionTurns.value.length) {
       void startTalking()

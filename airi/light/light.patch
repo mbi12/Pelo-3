@@ -17,10 +17,10 @@ index 93dc1d3..c84444c 100644
 +
 +`light/plugin.ts` leaves out what a phone assistant does not need: 3D, MMD, Spine and picture characters, speech recognition on the phone, the wake word, voiceprints, stickers, code colors, analytics and crash reports. Its stand-ins export the same names as the originals. `vite.config.ts` leaves out the pages of those features.
 diff --git a/apps/stage-pocket/android/README.md b/apps/stage-pocket/android/README.md
-index b7f37b1..dc112ed 100644
+index b7f37b1..cb6b9c4 100644
 --- a/apps/stage-pocket/android/README.md
 +++ b/apps/stage-pocket/android/README.md
-@@ -75,12 +75,23 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
+@@ -75,12 +75,24 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
  - `local.properties` (SDK path) is machine-specific and gitignored.
  - `org.gradle.java.home` should **not** be added to `gradle.properties` — remove it if Android Studio adds it automatically.
  
@@ -31,7 +31,8 @@ index b7f37b1..dc112ed 100644
 +`CompanionService.kt` keeps AIRI in a small window over the home screen and other apps. While the app is behind, that window holds the WebView of the app, so the real character, the chat, her voice and her ears keep running. The app takes the WebView back when it comes to the front.
  
 -This is a stylized Canvas avatar, not a detached Live2D model renderer. To render a user's own Live2D model outside the app, a separate native model/runtime integration and model asset licensing/setup are required. Huawei EMUI may restrict background services; users may need to allow AIRI in App launch / battery management settings. Overlay permission and background execution are controlled by Android/EMUI and cannot be silently enabled by the app.
-+- A tap shows her buttons, a drag moves her, a double tap opens the app, and the microphone button starts and stops a voice call.
++- Two taps start and stop a voice call, a drag moves her, and one tap opens her controls: size, opacity, *Hide her* and *Open AIRI*. A sign beside her head shows that she listens or thinks.
++- She shows from head to feet, whatever view the app itself has (`fullBody` in `Live2D.vue`).
 +- A drawn girl (`AnimatedChibiView.kt`) stands in while the character loads or restarts.
 +- The service starts again after Android ends it, after a restart of the phone, and after an update. A page that is frozen for about a minute is restarted. Three restarts in ten minutes stop this, and she then waits for a tap.
 +- Android hides her over its own settings, as it does with every window over other apps.
@@ -47,7 +48,7 @@ index b7f37b1..dc112ed 100644
  
  ## Standalone / Gemini / voice setup (custom build)
  
-@@ -94,15 +105,3 @@ This customized Pocket build skips the account-auth startup step and disables AI
+@@ -94,15 +106,3 @@ This customized Pocket build skips the account-auth startup step and disables AI
  4. For spoken replies, separately configure a supported speech/TTS provider; the app's Gemini audio-speech provider is for speech generation and may have separate configuration from the chat model.
  
  Never hard-code a personal API key into a public source repository or APK. Use the app's provider settings.
@@ -902,7 +903,7 @@ index c9e200a..0000000
 -  return { captureException, setUser }
 -}
 diff --git a/apps/stage-pocket/src/pages/index.vue b/apps/stage-pocket/src/pages/index.vue
-index 30d7d95..b21776f 100644
+index 30d7d95..a59fece 100644
 --- a/apps/stage-pocket/src/pages/index.vue
 +++ b/apps/stage-pocket/src/pages/index.vue
 @@ -5,7 +5,7 @@ import MobileInteractiveArea from '@proj-airi/stage-layouts/components/Layouts/M
@@ -980,7 +981,7 @@ index 30d7d95..b21776f 100644
            <div
              v-if="!isMobile || stageModelRenderer !== 'live2d'"
              :class="[
-@@ -106,7 +116,9 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
+@@ -106,7 +116,10 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
              v-model:state="modelRenderState"
              :class="['h-full w-full']"
              :enable-orbit-controls="!isMobile"
@@ -988,11 +989,12 @@ index 30d7d95..b21776f 100644
 +            :paused="paused && !companionMode"
 +            :max-fps="companionMode ? COMPANION_FPS : undefined"
 +            :hide-shadow="companionMode"
++            :full-body="companionMode"
              :focus-at="{
                x: positionCursor.x.value,
                y: positionCursor.y.value,
 diff --git a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
-index 40a54fb..d0f007e 100644
+index 40a54fb..4135d5a 100644
 --- a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
 +++ b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
 @@ -1,29 +1,131 @@
@@ -1082,7 +1084,7 @@ index 40a54fb..d0f007e 100644
 +        <span>
 +          <span :class="['block text-lg font-medium']">AIRI on the home screen</span>
 +          <span :class="['block text-sm text-neutral-500 dark:text-neutral-400']">
-+            Press the microphone at her feet to talk, and press it again to stop her. Drag her to move her, tap her for her buttons, and tap twice to open the app.
++            Tap her twice to talk, and tap her twice again to stop her. Tap her once to change her size and opacity or to open the app. Drag her to move her.
 +          </span>
 +        </span>
 +        <span :class="['shrink-0 rounded-full px-3 py-1 text-sm font-medium', status.enabled ? 'bg-primary-500 text-white' : 'bg-neutral-300 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200']">
@@ -1468,10 +1470,10 @@ index 45fd900..b6ea39e 100644
              <span :class="['-mt-1.5', 'text-[11px]', 'text-neutral-500 dark:text-neutral-400']">{{ t(`${KEY}.builtin.source`) }}</span>
              <p :class="['text-xs', 'text-neutral-700 dark:text-neutral-300']">
 diff --git a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
-index eef62db..3f58d44 100644
+index eef62db..4e74d3a 100644
 --- a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
 +++ b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
-@@ -37,6 +37,10 @@ const props = withDefaults(defineProps<{
+@@ -37,6 +37,12 @@ const props = withDefaults(defineProps<{
    themeColorsHueDynamic?: boolean
    /** Drives the bubble above the character. */
    presence?: PresenceBubbleState
@@ -1479,10 +1481,12 @@ index eef62db..3f58d44 100644
 +  maxFps?: number
 +  /** Draws the character without the shadow behind it, for a stage without a background. */
 +  hideShadow?: boolean
++  /** Shows the whole character from head to feet, whatever the user's own view is. */
++  fullBody?: boolean
  }>(), {
    presence: () => presenceBubbleIdle,
    paused: false,
-@@ -76,6 +80,8 @@ const {
+@@ -76,6 +82,8 @@ const {
    live2dRenderScale,
    live2dShadowEnabled,
  } = storeToRefs(useSettingsLive2d())
@@ -1491,7 +1495,7 @@ index eef62db..3f58d44 100644
  const universalMotionEnabled = computed(() => live2dMotionDriver.value === 'universal')
  const magicMotionEnabled = computed(() => live2dMotionDriver.value === 'magic')
  const {
-@@ -248,7 +254,7 @@ defineExpose({
+@@ -248,7 +256,7 @@ defineExpose({
        :width="width"
        :height="height"
        :resolution="live2dRenderScale"
@@ -1500,15 +1504,100 @@ index eef62db..3f58d44 100644
        @error="emit('error', $event)"
      >
        <Live2DModel
-@@ -273,7 +279,7 @@ defineExpose({
+@@ -273,7 +281,8 @@ defineExpose({
          :live2d-auto-blink-enabled="live2dAutoBlinkEnabled"
          :live2d-force-auto-blink-enabled="live2dForceAutoBlinkEnabled"
          :live2d-expression-enabled="live2dExpressionEnabled"
 -        :live2d-shadow-enabled="live2dShadowEnabled"
 +        :live2d-shadow-enabled="live2dShadowEnabled && !hideShadow"
++        :full-body="fullBody"
          :screen-ambient-light-active="screenAmbientLightEnabled && screenAmbientLightActive"
          :screen-ambient-light-filter-options="screenAmbientLightFilterOptions"
          :screen-ambient-light-environment="screenAmbientLightEnvironment"
+@@ -284,7 +293,7 @@ defineExpose({
+         @error="emit('error', $event)"
+       />
+       <Live2DPresenceBubble
+-        v-if="app"
++        v-if="app && !fullBody"
+         :app="app"
+         :head-anchor="() => live2dModelRef?.headAnchor()"
+         :state="props.presence"
+diff --git a/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue b/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
+index 096edb4..82200cd 100644
+--- a/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
++++ b/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
+@@ -83,6 +83,8 @@ const props = withDefaults(defineProps<{
+   live2dForceAutoBlinkEnabled?: boolean
+   live2dExpressionEnabled?: boolean
+   live2dShadowEnabled?: boolean
++  /** Fits the whole character into the stage, from her head to her feet, whatever the user's own view is. */
++  fullBody?: boolean
+   screenAmbientLightActive?: boolean
+   screenAmbientLightFilterOptions?: AmbientLightFilterOptions
+   screenAmbientLightEnvironment?: AmbientLightEnvironment
+@@ -197,14 +199,52 @@ const modelNormalizeParams = useFitModel(
+   () => ({ width: initialModelWidth.value, height: initialModelHeight.value }),
+ )
+ 
+-watch([offset, scale, modelNormalizeParams], () => {
++watch([offset, scale, modelNormalizeParams, () => props.fullBody], () => {
+   setScaleAndPosition()
+ })
+ 
++/** The painted part of the model. A model's canvas often has wide empty margins, so its own size says little. */
++let bodyRect: { x: number, y: number, width: number, height: number } | undefined
++
++function measureBody(current: Live2DModel<PixiLive2DInternalModel>) {
++  const { coreModel, hitAreas } = current.internalModel
++  const hitAreaIndices = new Set(Object.values(hitAreas).map(area => area.index))
++  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
++  for (let index = 0; index < coreModel.getDrawableCount(); index++) {
++    if (hitAreaIndices.has(index) || !coreModel.getDrawableDynamicFlagIsVisible(index) || coreModel.getDrawableOpacity(index) <= 0)
++      continue
++    const bounds = current.internalModel.getDrawableBounds(index)
++    left = Math.min(left, bounds.x)
++    top = Math.min(top, bounds.y)
++    right = Math.max(right, bounds.x + bounds.width)
++    bottom = Math.max(bottom, bounds.y + bounds.height)
++  }
++  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : undefined
++}
++
++/** Puts the whole body on the stage with the feet near the bottom. The margin leaves room for her movements. */
++function fitWholeBody(current: Live2DModel<PixiLive2DInternalModel>) {
++  bodyRect ??= measureBody(current)
++  if (!bodyRect || !props.width || !props.height)
++    return false
++  const fit = Math.min(props.width * 0.94 / bodyRect.width, props.height * 0.96 / bodyRect.height)
++  current.scale.set(fit, fit)
++  // The model hangs on the middle of its canvas.
++  current.x = props.width / 2 - (bodyRect.x + bodyRect.width / 2 - initialModelWidth.value / 2) * fit
++  current.y = props.height * 0.99 - (bodyRect.y + bodyRect.height - initialModelHeight.value / 2) * fit
++  return true
++}
++
+ function setScaleAndPosition(animated = false) {
+   if (!model.value)
+     return
+ 
++  if (props.fullBody) {
++    resizeAnimation?.pause()
++    if (fitWholeBody(model.value))
++      return
++  }
++
+   const normalized = modelNormalizeParams.value
+ 
+   if (!animated) {
+@@ -389,6 +429,7 @@ async function performModelLoad() {
+ 
+     // --- Scene
+ 
++    bodyRect = undefined
+     model.value = live2DModel
+     // REVIEW: pixiApp and stage are guaranteed to be valid here due to the until(...) above.
+     pixiApp.value!.stage.addChild(model.value)
 diff --git a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue b/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
 index 1db0520..cfd9470 100644
 --- a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
@@ -1570,10 +1659,10 @@ index 1db0520..cfd9470 100644
        </Button>
      </template>
 diff --git a/packages/stage-ui/src/components/scenes/Stage.vue b/packages/stage-ui/src/components/scenes/Stage.vue
-index 272ca82..1fb785d 100644
+index 272ca82..e220504 100644
 --- a/packages/stage-ui/src/components/scenes/Stage.vue
 +++ b/packages/stage-ui/src/components/scenes/Stage.vue
-@@ -67,6 +67,10 @@ const props = withDefaults(defineProps<{
+@@ -67,6 +67,12 @@ const props = withDefaults(defineProps<{
     * `false`, so the empty state does not appear twice.
     */
    noCharacterState?: boolean
@@ -1581,15 +1670,18 @@ index 272ca82..1fb785d 100644
 +  maxFps?: number
 +  /** Draws the character without the shadow behind it, for a stage without a background. */
 +  hideShadow?: boolean
++  /** Shows a Live2D character from head to feet, whatever the user's own view is. */
++  fullBody?: boolean
  }>(), {
    enableOrbitControls: true,
    paused: false,
-@@ -784,6 +788,8 @@ defineExpose({
+@@ -784,6 +790,9 @@ defineExpose({
          :theme-colors-hue-dynamic="themeColorsHueDynamic"
          :live2d-shadow-enabled="live2dShadowEnabled"
          :live2d-max-fps="live2dMaxFps"
 +        :max-fps="maxFps"
 +        :hide-shadow="hideShadow"
++        :full-body="fullBody"
          :live2d-render-scale="live2dRenderScale"
          @error="handleStageRenderError"
          @touch="avatarTouchAggregator.record"

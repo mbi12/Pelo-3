@@ -215,7 +215,7 @@ class AiriAccessibilityService : AccessibilityService() {
             }
         }
             // Asking for the content of AIRI's own window makes the WebView describe the whole page, which is slow.
-            .filter { it.title?.toString() != CompanionService.WINDOW_TITLE }
+            .filter { it.title?.toString() !in listOf(CompanionService.WINDOW_TITLE, CompanionService.CONTROLS_TITLE) }
             .mapNotNull { it.root }.filter { it.packageName != packageName }
         return roots.ifEmpty { listOfNotNull(rootInActiveWindow?.takeIf { it.packageName != packageName }) }
     }
