@@ -161,15 +161,15 @@ class AiriAccessibilityService : AccessibilityService() {
     }
 
     fun scroll(direction: String, index: Int): String? {
+        val vertical = direction == "down" || direction == "up"
         val list = if (index >= 0) {
             (current(index) ?: return staleElement(index)).node
         } else {
-            readableRoots().firstNotNullOfOrNull(::largestScrollable)
+            readableRoots().firstNotNullOfOrNull { largestScrollable(it, vertical) }
         }
         val forward = direction == "down" || direction == "right"
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val vertical = direction == "down" || direction == "up"
-        if (vertical && list != null && list.isScrollable && list.performAction(action)) return null
+        if (vertical && list != null && scrollsVertically(list, action) && list.performAction(action)) return null
 
         val area = Rect()
         if (list != null) list.getBoundsInScreen(area)
@@ -215,7 +215,7 @@ class AiriAccessibilityService : AccessibilityService() {
             }
         }
             // Asking for the content of AIRI's own window makes the WebView describe the whole page, which is slow.
-            .filter { it.title?.toString() != CompanionService.WINDOW_TITLE }
+            .filter { it.title?.toString() !in listOf(CompanionService.WINDOW_TITLE, CompanionService.CONTROLS_TITLE) }
             .mapNotNull { it.root }.filter { it.packageName != packageName }
         return roots.ifEmpty { listOfNotNull(rootInActiveWindow?.takeIf { it.packageName != packageName }) }
     }
@@ -274,7 +274,20 @@ class AiriAccessibilityService : AccessibilityService() {
         return parts.distinct().joinToString(", ").take(MAX_LABEL)
     }
 
-    private fun largestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    // The pages of a home screen lie side by side. They accept a plain scroll and then do nothing that is up or down.
+    private fun scrollsVertically(node: AccessibilityNodeInfo, action: Int): Boolean {
+        val actions = node.actionList
+        val sideways = mutableListOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT)
+        if (Build.VERSION.SDK_INT >= 29) {
+            sideways += AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT
+            sideways += AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT
+        }
+        return node.isScrollable && actions.any { it.id == action } && actions.none(sideways::contains)
+    }
+
+    private fun largestScrollable(root: AccessibilityNodeInfo, vertical: Boolean): AccessibilityNodeInfo? {
+        // A low strip, such as the date on a home screen, accepts a scroll down and only turns its own pages.
+        val lowest = if (vertical) resources.displayMetrics.heightPixels / 5 else 0
         readUntil = SystemClock.uptimeMillis() + MAX_READING_MS
         var best: AccessibilityNodeInfo? = null
         var bestArea = 0L
@@ -283,7 +296,7 @@ class AiriAccessibilityService : AccessibilityService() {
             if (node.isScrollable) {
                 val bounds = Rect().also(node::getBoundsInScreen)
                 val area = bounds.width().toLong() * bounds.height()
-                if (area > bestArea) {
+                if (area > bestArea && bounds.height() >= lowest) {
                     best = node
                     bestArea = area
                 }
@@ -335,6 +348,7 @@ class AiriAccessibilityService : AccessibilityService() {
             override fun onCancelled(description: GestureDescription?) = finished.countDown()
         }, null)
         if (accepted) finished.await(durationMs + 2000, TimeUnit.MILLISECONDS)
+        Log.i("AiriCompanion", "Touch from ${startX.toInt()},${startY.toInt()} to ${endX.toInt()},${endY.toInt()}: accepted $accepted, completed $completed")
         return accepted && completed
     }
 }
