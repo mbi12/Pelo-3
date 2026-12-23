@@ -2,6 +2,7 @@ package ai.moeru.airi_pocket
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -99,6 +100,7 @@ class CompanionService : Service() {
 
     private var web: WebView? = null
     private var question: ((Boolean) -> Unit)? = null
+    private var questionWindow: Dialog? = null
     private val relaunches = ArrayDeque<Long>()
     private var pingSentAt = 0L
 
@@ -287,6 +289,13 @@ class CompanionService : Service() {
         answer(false)
         handler.removeCallbacks(hideBubble)
         question = done
+        // Some screens, such as the Android settings, hide windows over other apps. They cannot hide this one.
+        questionWindow = AiriAccessibilityService.instance?.showQuestion(text, ::answer)
+        if (questionWindow != null) {
+            bubble.visibility = View.GONE
+            handler.postDelayed(noAnswer, 60_000)
+            return
+        }
         bubbleText.text = text
         answers.visibility = View.VISIBLE
         bubble.visibility = View.VISIBLE
@@ -299,6 +308,8 @@ class CompanionService : Service() {
         val done = question ?: return
         question = null
         handler.removeCallbacks(noAnswer)
+        questionWindow?.let { runCatching { it.dismiss() } }
+        questionWindow = null
         bubble.visibility = View.GONE
         done(allowed)
     }
@@ -348,7 +359,7 @@ class CompanionService : Service() {
             gravity = Gravity.BOTTOM or Gravity.START
             title = WINDOW_TITLE
             x = prefs.getInt("x", dp(8))
-            y = prefs.getInt("y", dp(90))
+            y = prefs.getInt("y", dp(180))
         }
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

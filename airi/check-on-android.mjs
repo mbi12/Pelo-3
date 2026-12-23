@@ -29,12 +29,12 @@ function photo(name) {
 }
 
 const pid = () => shell(`pidof ${APP}`)
-/** Her window over other apps, with its visibility and size. */
-const herWindow = () => {
+/** A window of the app over other apps, with its visibility and size. */
+const herWindow = (title = 'AIRI') => {
   const windows = shell('dumpsys window windows').split(/(?=\n\s*Window #\d+)/)
-  return windows.find(text => /Window\{\S+ \S+ AIRI\}/.test(text.slice(0, 200)))
+  return windows.find(text => text.slice(0, 200).includes(` ${title}}`))
 }
-const frame = () => herWindow()?.match(/(?:mFrame|\bframe)=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)?.slice(1).map(Number)
+const frame = title => herWindow(title)?.match(/(?:mFrame|\bframe)=\[(\d+),(\d+)\]\[(\d+),(\d+)\]/)?.slice(1).map(Number)
 const front = () => shell('dumpsys activity activities | grep -m1 -E "mResumedActivity|topResumedActivity|ResumedActivity"')
 
 /** Runs a script in the page of the app. */
@@ -86,7 +86,8 @@ async function onHomeScreen(title, seconds) {
     last = await state()
     return herWindow() && pid() && !front().includes(APP) && (oldEngine || (last.held && last.companion && last.canvas?.[0] > 100))
   }, seconds)
-  await sleep(4)
+  // She replaces the drawn girl when she is ready.
+  await sleep(12)
   photo(title.replaceAll(' ', '-'))
   report(!!ok, title, `${JSON.stringify(last)}\nwindow: ${frame() ?? 'none'}\nin front: ${front()}\nprocess: ${pid()}`)
   return ok
@@ -119,6 +120,7 @@ await onHomeScreen('she moves to the home screen', 60)
 
 // Phone control, through the same plugin that the tools use.
 const phone = expression => page(`(async () => { const P = Capacitor.Plugins.PhoneControl; return JSON.stringify(await (async () => { ${expression} })()) })()`, 40).catch(String)
+await page('window.stillTheSamePage = true').catch(() => {})
 const opening = await phone(`const a = Date.now(); await P.openSettings({ page: 'main' }); return { openMs: Date.now() - a }`)
 const settings = await phone(`const a = Date.now(); const s = await P.readScreen({ settle: true }); return { readMs: Date.now() - a, ...s }`)
 report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', `${opening}\n${settings.slice(0, 1200)}`)
@@ -126,17 +128,22 @@ const tapped = await phone(`const s = await P.readScreen({ settle: true }); cons
 report(/"now":\[/.test(tapped), 'she taps a button', tapped.slice(0, 1200))
 photo('settings')
 report(!!herWindow(), 'she stays over other apps', front())
-const alone = frame()
 const asked = phone(`return await P.confirm({ text: 'Send the message?' })`)
-// The bubble with the question is wider than she is.
-await until(() => frame()[2] - frame()[0] > alone[2] - alone[0], 30)
-await sleep(1)
+const box = await until(() => frame('AIRI question'), 30)
+await sleep(2)
 photo('question')
-const [left, , right, bottom] = frame()
 const dp = Number(shell('wm density').match(/\d+/)[0]) / 160
-// The Yes button is the right half of the last row of the bubble, which stands on her 260 dp high picture.
-shell(`input tap ${Math.round(left + (right - left) * 0.75)} ${Math.round(bottom - (260 + 4 + 8 + 21) * dp)}`)
-report(/true/.test(await asked), 'she asks before she sends, and Yes allows it', await asked)
+if (box)
+  shell(`input tap ${Math.round(box[2] - 62 * dp)} ${Math.round(box[3] - 46 * dp)}`)
+report(/true/.test(await asked), 'she asks before she sends, and Yes allows it', `question at ${box}\n${await asked}`)
+
+// The Android settings hide every window over other apps, so she must show over an ordinary app.
+const other = await phone(`const { apps } = await P.listApps(); const app = ['Contacts', 'Clock', 'Phone', 'Calendar'].map(n => apps.find(a => a.name === n)).find(Boolean); await P.openApp(app); const s = await P.readScreen({ settle: true }); return { app: app.name, front: s.app, labels: s.elements.map(x => x.label).slice(0, 12) }`)
+await sleep(5)
+photo('over-another-app')
+report(/"front":"[^"]/.test(other) && !!herWindow(), 'she opens another app and shows over it', other.slice(0, 800))
+const same = oldEngine || await page('window.stillTheSamePage === true').catch(String)
+report(same === true, 'opening apps does not restart her', String(same))
 
 shell('input keyevent HOME')
 await sleep(3)
@@ -148,6 +155,13 @@ photo('back-in-app')
 report(oldEngine || inApp.held === false && !inApp.companion && inApp.canvas?.[0] > 100, 'she goes back into the app', JSON.stringify(inApp))
 shell('input keyevent HOME')
 await onHomeScreen('she moves out again', 40)
+
+// What a swipe in the list of recent apps does.
+const task = shell('dumpsys activity activities').match(new RegExp(`ActivityRecord\\{\\S+ u0 ${APP}/\\.MainActivity\\}? t(\\d+)`))?.[1]
+const removed = shell(`am stack remove ${task}`)
+await sleep(8)
+await onHomeScreen('she comes back after a swipe in the recent apps', 90)
+details.push(`task ${task} ${removed}`)
 
 shell(`kill -9 ${pid()}`)
 await sleep(2)
@@ -163,7 +177,8 @@ if (!oldEngine) {
 }
 
 const log = adb('logcat', '-d')
-adb('reboot')
+// Not `adb reboot`, which skips the shutdown where Android saves permissions.
+shell('svc power reboot')
 await sleep(15)
 adb('wait-for-device')
 await until(() => shell('getprop sys.boot_completed') === '1', 180)

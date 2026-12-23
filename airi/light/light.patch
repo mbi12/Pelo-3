@@ -17,10 +17,10 @@ index 93dc1d3..c84444c 100644
 +
 +`light/plugin.ts` leaves out what a phone assistant does not need: 3D, MMD, Spine and picture characters, speech recognition on the phone, the wake word, voiceprints, stickers, code colors, analytics and crash reports. Its stand-ins export the same names as the originals. `vite.config.ts` leaves out the pages of those features.
 diff --git a/apps/stage-pocket/android/README.md b/apps/stage-pocket/android/README.md
-index b7f37b1..f0417d7 100644
+index b7f37b1..dc112ed 100644
 --- a/apps/stage-pocket/android/README.md
 +++ b/apps/stage-pocket/android/README.md
-@@ -75,12 +75,22 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
+@@ -75,12 +75,23 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
  - `local.properties` (SDK path) is machine-specific and gitignored.
  - `org.gradle.java.home` should **not** be added to `gradle.properties` — remove it if Android Studio adds it automatically.
  
@@ -34,19 +34,20 @@ index b7f37b1..f0417d7 100644
 +- A tap shows her buttons, a drag moves her, a double tap opens the app, and the microphone button starts and stops a voice call.
 +- A drawn girl (`AnimatedChibiView.kt`) stands in while the character loads or restarts.
 +- The service starts again after Android ends it, after a restart of the phone, and after an update. A page that is frozen for about a minute is restarted. Three restarts in ten minutes stop this, and she then waits for a tap.
++- Android hides her over its own settings, as it does with every window over other apps.
 +- No app can stop Android or EMUI from closing it. *Force stop* always closes it. On Huawei, *App launch > AIRI > Manage manually* with all three switches on is the setting that matters most.
  
 +## Phone control
 +
 +`PhoneControlPlugin.kt` gives the chat model the `phone_` tools of `src/modules/phone-control-tools.ts`. They use `AiriAccessibilityService.kt` to read the screen, tap, type and scroll, and `AiriNotificationListenerService.kt` for notifications. Both stay off until the owner turns them on in **Settings > Phone assistant**.
 +
-+- A tap or Enter that sends, buys, deletes, installs or calls waits for a Yes in her bubble. No answer in a minute counts as No.
++- A tap or Enter that sends, buys, deletes, installs or calls waits for a Yes in a question above every app. No answer in a minute counts as No.
 +- Password fields are never read or filled.
 +- The text on the screen goes to the AI service that the owner chose.
  
  ## Standalone / Gemini / voice setup (custom build)
  
-@@ -94,15 +104,3 @@ This customized Pocket build skips the account-auth startup step and disables AI
+@@ -94,15 +105,3 @@ This customized Pocket build skips the account-auth startup step and disables AI
  4. For spoken replies, separately configure a supported speech/TTS provider; the app's Gemini audio-speech provider is for speech generation and may have separate configuration from the chat model.
  
  Never hard-code a personal API key into a public source repository or APK. Use the app's provider settings.
@@ -481,13 +482,10 @@ index c8f3040..0000000
 -    }
 -}
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-index 8a21d20..bc46122 100644
+index 8a21d20..c8b1708 100644
 --- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-@@ -1,8 +1,10 @@
- package ai.moeru.airi_pocket
- 
-+import android.app.ActivityManager
+@@ -3,6 +3,7 @@ package ai.moeru.airi_pocket
  import android.graphics.Color
  import android.net.Uri
  import android.net.http.SslError
@@ -495,7 +493,7 @@ index 8a21d20..bc46122 100644
  import android.os.SystemClock
  import android.view.ViewGroup
  import android.webkit.RenderProcessGoneDetail
-@@ -28,16 +30,40 @@ class MainActivity : BridgeActivity() {
+@@ -28,16 +29,40 @@ class MainActivity : BridgeActivity() {
  
          // Kept outside the activity, which is created again after the renderer is lost.
          private var lastRendererLossAt = 0L
@@ -536,7 +534,7 @@ index 8a21d20..bc46122 100644
          super.load()
  
          val bridge = bridge ?: return
-@@ -56,19 +82,53 @@ class MainActivity : BridgeActivity() {
+@@ -56,19 +81,52 @@ class MainActivity : BridgeActivity() {
  
      override fun onResume() {
          super.onResume()
@@ -559,10 +557,9 @@ index 8a21d20..bc46122 100644
 +    override fun onStop() {
 +        super.onStop()
 +        startBehind = false
++        // The app stays in the list of recent apps. Android ends an app that is hidden there as soon as another app
++        // opens, in the middle of what she does. A swipe there closes the app too, and then she starts it again.
 +        handStageToCompanion()
-+        // Clearing the list of recent apps would close her, so AIRI is not in that list while she is on the screen.
-+        val hidden = CompanionService.instance != null
-+        runCatching { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).appTasks.forEach { it.setExcludeFromRecents(hidden) } }
 +    }
 +
      override fun onDestroy() {
@@ -590,7 +587,7 @@ index 8a21d20..bc46122 100644
      internal fun evaluateJavascriptForTesting(script: String, callback: (String?) -> Unit) {
          bridge?.webView?.let { webView ->
              webView.post {
-@@ -117,14 +177,17 @@ class MainActivity : BridgeActivity() {
+@@ -117,14 +175,17 @@ class MainActivity : BridgeActivity() {
              val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
              lastRendererLossAt = now
              // A screen that fails again at once would restart forever, so Android closes the app then.
@@ -860,7 +857,7 @@ index c9e200a..0000000
 -  return { captureException, setUser }
 -}
 diff --git a/apps/stage-pocket/src/pages/index.vue b/apps/stage-pocket/src/pages/index.vue
-index 30d7d95..e6f1a48 100644
+index 30d7d95..b21776f 100644
 --- a/apps/stage-pocket/src/pages/index.vue
 +++ b/apps/stage-pocket/src/pages/index.vue
 @@ -5,7 +5,7 @@ import MobileInteractiveArea from '@proj-airi/stage-layouts/components/Layouts/M
@@ -938,13 +935,14 @@ index 30d7d95..e6f1a48 100644
            <div
              v-if="!isMobile || stageModelRenderer !== 'live2d'"
              :class="[
-@@ -106,7 +116,8 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
+@@ -106,7 +116,9 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
              v-model:state="modelRenderState"
              :class="['h-full w-full']"
              :enable-orbit-controls="!isMobile"
 -            :paused="paused"
 +            :paused="paused && !companionMode"
 +            :max-fps="companionMode ? COMPANION_FPS : undefined"
++            :hide-shadow="companionMode"
              :focus-at="{
                x: positionCursor.x.value,
                y: positionCursor.y.value,
@@ -1424,6 +1422,48 @@ index 45fd900..b6ea39e 100644
              </div>
              <span :class="['-mt-1.5', 'text-[11px]', 'text-neutral-500 dark:text-neutral-400']">{{ t(`${KEY}.builtin.source`) }}</span>
              <p :class="['text-xs', 'text-neutral-700 dark:text-neutral-300']">
+diff --git a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
+index eef62db..3f58d44 100644
+--- a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
++++ b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
+@@ -37,6 +37,10 @@ const props = withDefaults(defineProps<{
+   themeColorsHueDynamic?: boolean
+   /** Drives the bubble above the character. */
+   presence?: PresenceBubbleState
++  /** Limits the frames per second below the user's own setting. */
++  maxFps?: number
++  /** Draws the character without the shadow behind it, for a stage without a background. */
++  hideShadow?: boolean
+ }>(), {
+   presence: () => presenceBubbleIdle,
+   paused: false,
+@@ -76,6 +80,8 @@ const {
+   live2dRenderScale,
+   live2dShadowEnabled,
+ } = storeToRefs(useSettingsLive2d())
++/** The setting uses 0 for no limit. */
++const effectiveMaxFps = computed(() => props.maxFps ? Math.min(props.maxFps, live2dMaxFps.value || props.maxFps) : live2dMaxFps.value)
+ const universalMotionEnabled = computed(() => live2dMotionDriver.value === 'universal')
+ const magicMotionEnabled = computed(() => live2dMotionDriver.value === 'magic')
+ const {
+@@ -248,7 +254,7 @@ defineExpose({
+       :width="width"
+       :height="height"
+       :resolution="live2dRenderScale"
+-      :max-fps="live2dMaxFps"
++      :max-fps="effectiveMaxFps"
+       @error="emit('error', $event)"
+     >
+       <Live2DModel
+@@ -273,7 +279,7 @@ defineExpose({
+         :live2d-auto-blink-enabled="live2dAutoBlinkEnabled"
+         :live2d-force-auto-blink-enabled="live2dForceAutoBlinkEnabled"
+         :live2d-expression-enabled="live2dExpressionEnabled"
+-        :live2d-shadow-enabled="live2dShadowEnabled"
++        :live2d-shadow-enabled="live2dShadowEnabled && !hideShadow"
+         :screen-ambient-light-active="screenAmbientLightEnabled && screenAmbientLightActive"
+         :screen-ambient-light-filter-options="screenAmbientLightFilterOptions"
+         :screen-ambient-light-environment="screenAmbientLightEnvironment"
 diff --git a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue b/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
 index 1db0520..cfd9470 100644
 --- a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
@@ -1485,33 +1525,26 @@ index 1db0520..cfd9470 100644
        </Button>
      </template>
 diff --git a/packages/stage-ui/src/components/scenes/Stage.vue b/packages/stage-ui/src/components/scenes/Stage.vue
-index 272ca82..facd070 100644
+index 272ca82..1fb785d 100644
 --- a/packages/stage-ui/src/components/scenes/Stage.vue
 +++ b/packages/stage-ui/src/components/scenes/Stage.vue
-@@ -67,6 +67,8 @@ const props = withDefaults(defineProps<{
+@@ -67,6 +67,10 @@ const props = withDefaults(defineProps<{
     * `false`, so the empty state does not appear twice.
     */
    noCharacterState?: boolean
 +  /** Limits the frames per second of a Live2D character below the user's own setting. */
 +  maxFps?: number
++  /** Draws the character without the shadow behind it, for a stage without a background. */
++  hideShadow?: boolean
  }>(), {
    enableOrbitControls: true,
    paused: false,
-@@ -110,6 +112,8 @@ const {
-   live2dMaxFps,
-   live2dRenderScale,
- } = storeToRefs(useSettingsLive2d())
-+/** The setting uses 0 for no limit. */
-+const stageMaxFps = computed(() => props.maxFps ? Math.min(props.maxFps, live2dMaxFps.value || props.maxFps) : live2dMaxFps.value)
- useLive2DStageMotionMagic({
-   active: () => stageModelRenderer.value === 'live2d' && live2dMotionDriver.value === 'magic' && !props.paused,
- })
-@@ -783,7 +787,7 @@ defineExpose({
-         :theme-colors-hue="themeColorsHue"
+@@ -784,6 +788,8 @@ defineExpose({
          :theme-colors-hue-dynamic="themeColorsHueDynamic"
          :live2d-shadow-enabled="live2dShadowEnabled"
--        :live2d-max-fps="live2dMaxFps"
-+        :live2d-max-fps="stageMaxFps"
+         :live2d-max-fps="live2dMaxFps"
++        :max-fps="maxFps"
++        :hide-shadow="hideShadow"
          :live2d-render-scale="live2dRenderScale"
          @error="handleStageRenderError"
          @touch="avatarTouchAggregator.record"

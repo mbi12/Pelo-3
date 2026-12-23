@@ -2,6 +2,8 @@ package ai.moeru.airi_pocket
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.AlertDialog
+import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,6 +12,9 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
+import android.view.ContextThemeWrapper
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -64,6 +69,22 @@ class AiriAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
         super.onDestroy()
     }
+
+    /** Asks above every app and gives the answer to [done]. Closing the question means no. Null when it cannot open. */
+    fun showQuestion(text: String, done: (Boolean) -> Unit): Dialog? = runCatching {
+        AlertDialog.Builder(ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert))
+            .setTitle("AIRI asks")
+            .setMessage(text)
+            .setPositiveButton("Yes") { _, _ -> done(true) }
+            .setNegativeButton("No") { _, _ -> done(false) }
+            .setOnCancelListener { done(false) }
+            .create()
+            .apply {
+                window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+                window?.attributes = window?.attributes?.apply { title = "AIRI question" }
+                show()
+            }
+    }.onFailure { Log.w("AiriAccessibility", "The question could not open above the apps", it) }.getOrNull()
 
     /** Waits until the screen stops changing, so the next reading shows the result of the last action. */
     fun settle(maxMs: Long = 3000) {
