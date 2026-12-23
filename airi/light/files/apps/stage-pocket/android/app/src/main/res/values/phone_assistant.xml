@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="airi_accessibility_description">Lets AIRI see what is on your screen and tap, type and scroll for you when you ask her to do something. What she reads goes to the AI service that you chose in AIRI. She does not read password fields.</string>
+</resources>

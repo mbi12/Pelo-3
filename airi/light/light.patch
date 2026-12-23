@@ -1,0 +1,2731 @@
+diff --git a/apps/stage-pocket/README.md b/apps/stage-pocket/README.md
+index 93dc1d3..c84444c 100644
+--- a/apps/stage-pocket/README.md
++++ b/apps/stage-pocket/README.md
+@@ -65,8 +65,11 @@ The API key is a secret. Do not commit it into the source code or share a build
+ 
+ - Account settings in the Pocket app no longer offer login or logout. Cloud account sync and account-backed features remain unavailable in local mode.
+ - Google Gemini is already included as a supported provider by AIRI. In the app, open Provider Settings, choose **Google Gemini**, enter your Gemini API key, and select a model. API key usage may incur Google AI Studio/API charges. Do not commit keys into source code.
+-- Android Settings → System → **Floating companion** opens overlay permission settings. Grant **Display over other apps**, then press **Show floating AIRI**. Drag the bubble to move it, tap to open AIRI, and long-press to close it.
+-- The current overlay is a floating app-icon launcher, not a detached Live2D rendering.
++- **Settings > Phone assistant** puts AIRI on the home screen and lets her use the phone. See `android/README.md`.
+ - Huawei P40/EMUI: enable AIRI in App launch/Background activity settings and allow auto-launch/background running if EMUI kills the overlay service. No Google Play Services are required for the overlay itself; Gemini requests need internet access.
+ 
+ Build Android from the monorepo root using the project’s existing Pocket Android workflow (install dependencies, build the Pocket web assets, sync Capacitor, then build the Android Gradle project).
++
++### Light build
++
++`light/plugin.ts` leaves out what a phone assistant does not need: 3D, MMD, Spine and picture characters, speech recognition on the phone, the wake word, voiceprints, stickers, code colors, analytics and crash reports. Its stand-ins export the same names as the originals. `vite.config.ts` leaves out the pages of those features.
+diff --git a/apps/stage-pocket/android/README.md b/apps/stage-pocket/android/README.md
+index b7f37b1..ab39251 100644
+--- a/apps/stage-pocket/android/README.md
++++ b/apps/stage-pocket/android/README.md
+@@ -75,12 +75,30 @@ This overwrites all files under `app/src/main/res/mipmap-*/` and `app/src/main/r
+ - `local.properties` (SDK path) is machine-specific and gitignored.
+ - `org.gradle.java.home` should **not** be added to `gradle.properties` — remove it if Android Studio adds it automatically.
+ 
+-## Native animated floating companion (Android)
++## AIRI on the home screen
+ 
+-The Android app includes an opt-in native floating companion overlay implemented in `app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt`. It draws an animated chibi girl directly with Android Canvas (idle breathing/sway, blinking, touch reaction and wave), so it does not require Google Play Services or an external avatar asset. Enable Android **Display over other apps** permission in AIRI Settings > System > Floating companion, then start the overlay. Drag to reposition, tap to open AIRI, and long-press to hide it.
++`CompanionService.kt` keeps AIRI in a small window over the home screen and other apps. While the app is behind, that window holds the WebView of the app, so the real character, the chat, her voice and her ears keep running. The app takes the WebView back when it comes to the front.
+ 
+-This is a stylized Canvas avatar, not a detached Live2D model renderer. To render a user's own Live2D model outside the app, a separate native model/runtime integration and model asset licensing/setup are required. Huawei EMUI may restrict background services; users may need to allow AIRI in App launch / battery management settings. Overlay permission and background execution are controlled by Android/EMUI and cannot be silently enabled by the app.
++- One tap makes her listen, also while she talks or uses the phone, and the next tap stops her. A long press opens her controls: size, opacity, *Hide her* and *Open AIRI*. A drag moves her. A sign beside her head shows that she listens or thinks.
++- She shows from head to feet, whatever view the app itself has (`fullBody` in `Live2D.vue`).
++- A drawn girl (`AnimatedChibiView.kt`) stands in while the character loads or restarts.
++- The service starts again after Android ends it, after a restart of the phone, and after an update. A page that is frozen for about a minute is restarted. Three restarts in ten minutes stop this, and she then waits for a tap.
++- Android hides her over its own settings, as it does with every window over other apps.
++- No app can stop Android or EMUI from closing it. *Force stop* always closes it. On Huawei, *App launch > AIRI > Manage manually* with all three switches on is the setting that matters most.
+ 
++## How fast she answers
++
++- 0.7 s of silence ends a message (`VOICE_END_SILENCE` in `stores/voice.ts`).
++- The Gemini voice plays while it still arrives, and starts with the first sentences of a longer reply (`gemini-reply-speech.ts`). The free tier has few speech requests a day, so a short reply stays one request.
++- The voice of the phone takes over when Gemini sends no audio within 3 s or its limit is used up. **Settings > Phone assistant > Fastest voice** always uses it.
++
++## Phone control
++
++`PhoneControlPlugin.kt` gives the chat model the `phone_` tools of `src/modules/phone-control-tools.ts`. They use `AiriAccessibilityService.kt` to read the screen, tap, type and scroll, and `AiriNotificationListenerService.kt` for notifications. Both stay off until the owner turns them on in **Settings > Phone assistant**.
++
++- A tap or Enter that sends, buys, deletes, installs or calls waits for a Yes in a question above every app. No answer in a minute counts as No.
++- Password fields are never read or filled.
++- The text on the screen goes to the AI service that the owner chose.
+ 
+ ## Standalone / Gemini / voice setup (custom build)
+ 
+@@ -94,15 +112,3 @@ This customized Pocket build skips the account-auth startup step and disables AI
+ 4. For spoken replies, separately configure a supported speech/TTS provider; the app's Gemini audio-speech provider is for speech generation and may have separate configuration from the chat model.
+ 
+ Never hard-code a personal API key into a public source repository or APK. Use the app's provider settings.
+-
+-### Talk with the companion
+-
+-The native overlay stays above other apps, animates, and can be dragged. Tap it to bring AIRI to the foreground, then use AIRI's in-app voice/chat controls. The overlay does **not** keep the microphone open, run a wake-word listener, or automatically start recording when tapped. Android and EMUI require explicit microphone permission and may limit background microphone use. This behavior is intentional for privacy and Huawei compatibility.
+-
+-### Huawei P40 / EMUI notes
+-
+-- This native overlay does not depend on Google Play Services.
+-- Enable AIRI's **Display over other apps** permission in system settings.
+-- In EMUI App launch / battery settings, allow AIRI to run in the background and manage launch manually if the overlay is stopped.
+-- Android may restrict starting services while the app is backgrounded; launch the overlay from AIRI while the app is open.
+-- The companion is a Canvas-drawn chibi animation, not a full Live2D avatar renderer.
+diff --git a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
+index 3d10850..9b90359 100644
+--- a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
++++ b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8" ?>
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
++<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
+     <application
+         android:allowBackup="true"
+         android:icon="@mipmap/ic_launcher"
+@@ -38,15 +38,57 @@
+             android:grantUriPermissions="true">
+             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+         </provider>
++        <!-- AIRI over the home screen and other apps. The microphone type lets her listen there. -->
+         <service
+-            android:name=".FloatingCompanionService"
++            android:name=".CompanionService"
+             android:exported="false"
+             android:stopWithTask="false"
+-            android:foregroundServiceType="specialUse">
++            android:foregroundServiceType="specialUse|microphone">
+             <property
+                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                 android:value="Floating companion that the user shows over other apps" />
+         </service>
++        <receiver
++            android:name=".CompanionBootReceiver"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
++            </intent-filter>
++        </receiver>
++
++        <!-- Phone control. Both stay off until the owner turns them on in the Android settings. -->
++        <service
++            android:name=".AiriAccessibilityService"
++            android:exported="true"
++            android:label="@string/app_name"
++            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
++            <intent-filter>
++                <action android:name="android.accessibilityservice.AccessibilityService" />
++            </intent-filter>
++            <meta-data
++                android:name="android.accessibilityservice"
++                android:resource="@xml/airi_accessibility_service" />
++        </service>
++        <service
++            android:name=".AiriNotificationListenerService"
++            android:exported="true"
++            android:label="@string/app_name"
++            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
++            <intent-filter>
++                <action android:name="android.service.notification.NotificationListenerService" />
++            </intent-filter>
++        </service>
++        <!-- This loads an emoji font from Google Play services. Android then also ends AIRI when Play services restart. -->
++        <provider
++            android:name="androidx.startup.InitializationProvider"
++            android:authorities="${applicationId}.androidx-startup"
++            android:exported="false"
++            tools:node="merge">
++            <meta-data
++                android:name="androidx.emoji2.text.EmojiCompatInitializer"
++                tools:node="remove" />
++        </provider>
+     </application>
+ 
+     <!-- Android 11 and newer hide the text-to-speech engines of the phone without this. -->
+@@ -54,6 +96,11 @@
+         <intent>
+             <action android:name="android.intent.action.TTS_SERVICE" />
+         </intent>
++        <!-- The apps that AIRI can open. -->
++        <intent>
++            <action android:name="android.intent.action.MAIN" />
++            <category android:name="android.intent.category.LAUNCHER" />
++        </intent>
+     </queries>
+ 
+     <!-- Permissions -->
+@@ -62,6 +109,16 @@
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
++    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
++    <uses-permission android:name="android.permission.READ_CONTACTS" />
++    <uses-permission android:name="android.permission.CALL_PHONE" />
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
++
++    <uses-feature android:name="android.hardware.telephony" android:required="false" />
++    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+ </manifest>
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
+index 583b8b9..2fd0699 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
+@@ -27,6 +27,13 @@ class DeviceSpeechPlugin : Plugin() {
+     private val waiting = mutableListOf<PluginCall>()
+     private val utterances = ConcurrentHashMap<String, Utterance>()
+ 
++    /** Starts the engine before the first text, because that alone can take a second. */
++    @PluginMethod
++    fun prepare(call: PluginCall) {
++        activity.runOnUiThread { start() }
++        call.resolve()
++    }
++
+     @PluginMethod
+     fun synthesize(call: PluginCall) {
+         activity.runOnUiThread {
+@@ -34,12 +41,16 @@ class DeviceSpeechPlugin : Plugin() {
+                 speak(call)
+             } else {
+                 waiting.add(call)
+-                // The listener is posted, because a phone without an engine calls it before the constructor returns.
+-                if (engine == null) engine = TextToSpeech(context) { status -> activity.runOnUiThread { onEngine(status) } }
++                start()
+             }
+         }
+     }
+ 
++    // The listener is posted, because a phone without an engine calls it before the constructor returns.
++    private fun start() {
++        if (engine == null) engine = TextToSpeech(context) { status -> activity.runOnUiThread { onEngine(status) } }
++    }
++
+     private fun onEngine(status: Int) {
+         val calls = waiting.toList()
+         waiting.clear()
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
+index 698873e..130d641 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
+@@ -1,35 +1,128 @@
+ package ai.moeru.airi_pocket
+ 
++import android.Manifest
++import android.annotation.SuppressLint
++import android.content.ComponentName
+ import android.content.Intent
++import android.content.pm.PackageManager
+ import android.net.Uri
++import android.os.Build
++import android.os.PowerManager
+ import android.provider.Settings
+ import com.getcapacitor.JSObject
++import com.getcapacitor.PermissionState
+ import com.getcapacitor.Plugin
+ import com.getcapacitor.PluginCall
+ import com.getcapacitor.PluginMethod
+ import com.getcapacitor.annotation.CapacitorPlugin
++import com.getcapacitor.annotation.Permission
++import com.getcapacitor.annotation.PermissionCallback
+ 
+-@CapacitorPlugin(name = "FloatingCompanion")
++/** The web app's side of the companion, and the permissions that she and phone control need. */
++@CapacitorPlugin(
++    name = "FloatingCompanion",
++    permissions = [
++        Permission(alias = "microphone", strings = [Manifest.permission.RECORD_AUDIO]),
++        Permission(alias = "contacts", strings = [Manifest.permission.READ_CONTACTS]),
++        Permission(alias = "calls", strings = [Manifest.permission.CALL_PHONE]),
++        // Android versions before 13 do not know this permission. The system page opens there instead.
++        Permission(alias = "notifications", strings = ["android.permission.POST_NOTIFICATIONS"]),
++    ],
++)
+ class FloatingCompanionPlugin : Plugin() {
+-    @PluginMethod fun checkOverlayPermission(call: PluginCall) {
+-        val result = JSObject()
+-        result.put("granted", Settings.canDrawOverlays(context))
+-        call.resolve(result)
+-    }
+-    @PluginMethod fun requestOverlayPermission(call: PluginCall) {
+-        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-        activity.startActivity(intent)
+-        val result = JSObject()
+-        result.put("openedSettings", true)
+-        call.resolve(result)
+-    }
+-    @PluginMethod fun start(call: PluginCall) {
+-        if (!Settings.canDrawOverlays(context)) { call.reject("Please allow Display over other apps first."); return }
+-        try { context.startForegroundService(Intent(context, FloatingCompanionService::class.java)); val result = JSObject(); result.put("started", true); call.resolve(result) }
+-        catch (e: Exception) { call.reject("Could not start floating companion: ${e.message}") }
+-    }
+-    @PluginMethod fun stop(call: PluginCall) {
+-        context.stopService(Intent(context, FloatingCompanionService::class.java)); val result = JSObject(); result.put("stopped", true); call.resolve(result)
++    @PluginMethod
++    fun status(call: PluginCall) {
++        val power = context.getSystemService(PowerManager::class.java)
++        call.resolve(JSObject().apply {
++            put("enabled", CompanionService.isEnabled(context))
++            put("running", CompanionService.instance != null)
++            put("held", CompanionService.instance?.holdsStage == true)
++            put("huawei", Build.MANUFACTURER.lowercase() in listOf("huawei", "honor"))
++            put("allowed", JSObject().apply {
++                put("overlay", Settings.canDrawOverlays(context))
++                put("microphone", granted(Manifest.permission.RECORD_AUDIO))
++                put("accessibility", AiriAccessibilityService.instance != null)
++                put("notificationAccess", AiriNotificationListenerService.instance != null)
++                put("contacts", granted(Manifest.permission.READ_CONTACTS))
++                put("calls", granted(Manifest.permission.CALL_PHONE))
++                put("battery", power.isIgnoringBatteryOptimizations(context.packageName))
++                put("notifications", Build.VERSION.SDK_INT < 33 || granted("android.permission.POST_NOTIFICATIONS"))
++            })
++        })
++    }
++
++    /** Opens the Android question or the settings page for one permission. */
++    @SuppressLint("BatteryLife")
++    @PluginMethod
++    fun request(call: PluginCall) {
++        val app = Uri.parse("package:${context.packageName}")
++        when (val what = call.getString("permission").orEmpty()) {
++            "microphone", "contacts", "calls", "notifications" -> {
++                if (getPermissionState(what) == PermissionState.DENIED) {
++                    // Android no longer asks after two refusals. Only this page can change it then.
++                    open(call, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
++                } else {
++                    requestPermissionForAlias(what, call, "onPermission")
++                }
++            }
++            "overlay" -> open(call, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, app))
++            "accessibility" -> open(call, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
++            "notificationAccess" -> open(call, Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
++            "battery" -> open(
++                call,
++                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app),
++                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
++            )
++            // Huawei stops apps on its own list, apart from the battery settings of Android.
++            "launch" -> open(
++                call,
++                huawei("com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
++                huawei("com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"),
++                huawei("com.huawei.systemmanager.optimize.process.ProtectActivity"),
++                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app),
++            )
++            else -> call.reject("Unknown permission: $what")
++        }
++    }
++
++    @PermissionCallback
++    private fun onPermission(call: PluginCall) = call.resolve()
++
++    @PluginMethod
++    fun setEnabled(call: PluginCall) = onMain(call) {
++        CompanionService.setEnabled(context, call.getBoolean("enabled", true) == true)
++    }
++
++    /** The page shows only the character now, so her window can appear. */
++    @PluginMethod
++    fun setReady(call: PluginCall) = onMain(call) {
++        CompanionService.instance?.setReady(call.getBoolean("ready", true) == true)
++    }
++
++    @PluginMethod
++    fun say(call: PluginCall) = onMain(call) {
++        CompanionService.instance?.say(call.getString("text").orEmpty(), (call.getInt("hideAfterMs") ?: 0).toLong())
++    }
++
++    @PluginMethod
++    fun setTalking(call: PluginCall) = onMain(call) {
++        CompanionService.instance?.setTalking(call.getString("state").orEmpty())
++    }
++
++    private fun onMain(call: PluginCall, action: () -> Unit) {
++        activity.runOnUiThread {
++            action()
++            call.resolve()
++        }
++    }
++
++    private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
++
++    private fun huawei(page: String) = Intent().setComponent(ComponentName("com.huawei.systemmanager", page))
++
++    // Phones leave out some of these pages, so the first one that opens counts.
++    private fun open(call: PluginCall, vararg intents: Intent) {
++        val opened = intents.any { runCatching { activity.startActivity(it) }.isSuccess }
++        if (opened) call.resolve() else call.reject("This phone has no page for that setting.")
+     }
+ }
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt
+deleted file mode 100644
+index c8f3040..0000000
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt
++++ /dev/null
+@@ -1,175 +0,0 @@
+-package ai.moeru.airi_pocket
+-
+-import android.app.Notification
+-import android.app.NotificationChannel
+-import android.app.NotificationManager
+-import android.app.PendingIntent
+-import android.app.Service
+-import android.content.Intent
+-import android.content.pm.ServiceInfo
+-import android.graphics.Canvas
+-import android.graphics.Color
+-import android.graphics.Paint
+-import android.graphics.PixelFormat
+-import android.graphics.RectF
+-import android.os.Build
+-import android.os.IBinder
+-import android.view.Gravity
+-import android.view.MotionEvent
+-import android.view.View
+-import android.view.ViewConfiguration
+-import android.view.WindowManager
+-import android.widget.FrameLayout
+-import android.widget.Toast
+-import kotlin.math.abs
+-import kotlin.math.sin
+-
+-/** Native, animated chibi companion overlay. No Google Play Services required. */
+-class FloatingCompanionService : Service() {
+-    private lateinit var windowManager: WindowManager
+-    private var bubble: View? = null
+-    private lateinit var params: WindowManager.LayoutParams
+-
+-    override fun onCreate() {
+-        super.onCreate()
+-        // Android stops a background service after a short time. A foreground service stays.
+-        showNotification()
+-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+-        val container = FrameLayout(this)
+-        val avatar = AnimatedChibiView(this)
+-        avatar.contentDescription = "Animated AIRI girl. Drag to move, tap to open AIRI, long press to close."
+-        val density = resources.displayMetrics.density
+-        val width = (104 * density).toInt()
+-        val height = (120 * density).toInt()
+-        container.addView(avatar, FrameLayout.LayoutParams(width, height))
+-        params = WindowManager.LayoutParams(
+-            width, height,
+-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+-            PixelFormat.TRANSLUCENT,
+-        ).apply { gravity = Gravity.TOP or Gravity.START; x = (8 * density).toInt(); y = (120 * density).toInt() }
+-
+-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false; var held = false
+-        val slop = ViewConfiguration.get(this).scaledTouchSlop
+-        val hide = Runnable {
+-            held = true
+-            Toast.makeText(this, "Floating companion hidden", Toast.LENGTH_SHORT).show()
+-            stopSelf()
+-        }
+-        container.setOnTouchListener { _, event ->
+-            when (event.action) {
+-                MotionEvent.ACTION_DOWN -> {
+-                    downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; held = false
+-                    avatar.setTouchMood(true)
+-                    container.postDelayed(hide, ViewConfiguration.getLongPressTimeout().toLong())
+-                }
+-                MotionEvent.ACTION_MOVE -> {
+-                    val dx = (event.rawX - downX).toInt(); val dy = (event.rawY - downY).toInt()
+-                    if (abs(dx) > slop || abs(dy) > slop) { dragged = true; container.removeCallbacks(hide) }
+-                    if (dragged) {
+-                        params.x = (startX + dx).coerceAtLeast(0); params.y = (startY + dy).coerceAtLeast(0)
+-                        try { windowManager.updateViewLayout(container, params) } catch (_: Exception) {}
+-                    }
+-                }
+-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+-                    container.removeCallbacks(hide)
+-                    avatar.setTouchMood(false)
+-                    if (event.action == MotionEvent.ACTION_UP && !dragged && !held) {
+-                        avatar.wave()
+-                        container.postDelayed({
+-                            val launch = packageManager.getLaunchIntentForPackage(packageName)
+-                            launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+-                            if (launch != null) startActivity(launch)
+-                        }, 350)
+-                    }
+-                }
+-            }
+-            true
+-        }
+-        bubble = container
+-        try { windowManager.addView(container, params) } catch (_: Exception) { stopSelf() }
+-    }
+-
+-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+-        // Each start from the foreground expects the notification again.
+-        showNotification()
+-        return START_NOT_STICKY
+-    }
+-
+-    private fun showNotification() {
+-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
+-            NotificationChannel("floating-companion", "Floating companion", NotificationManager.IMPORTANCE_LOW),
+-        )
+-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+-        val notification = Notification.Builder(this, "floating-companion")
+-            .setSmallIcon(applicationInfo.icon)
+-            .setContentTitle("AIRI is floating")
+-            .setContentText("Tap her to open AIRI. Hold her to hide.")
+-            .setContentIntent(open)
+-            .build()
+-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+-        } else {
+-            startForeground(1, notification)
+-        }
+-    }
+-    override fun onDestroy() { bubble?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }; bubble = null; super.onDestroy() }
+-    override fun onBind(intent: Intent?): IBinder? = null
+-}
+-
+-/** Simple native animated anime-style girl drawing, so the overlay works without a bundled Live2D runtime. */
+-private class AnimatedChibiView(context: android.content.Context) : View(context) {
+-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+-    private var started = System.currentTimeMillis()
+-    private var happy = false
+-    private var waving = false
+-    private var touch = false
+-
+-    fun setTouchMood(value: Boolean) { touch = value; invalidate() }
+-    fun wave() { waving = true; postInvalidate(); postDelayed({ waving = false; invalidate() }, 1300) }
+-
+-    override fun onDraw(canvas: Canvas) {
+-        super.onDraw(canvas)
+-        val w = width.toFloat(); val h = height.toFloat()
+-        val t = (System.currentTimeMillis() - started) / 1000f
+-        val breathe = sin(t * 2.0f) * 2.0f
+-        val hairSwing = sin(t * 1.4f) * 3.5f
+-        val blink = (sin(t * 2.6f) > 0.985f) || touch
+-        canvas.save()
+-        canvas.scale(w / 156f, h / 180f)
+-        canvas.translate(156 * .5f, 180 * .48f + breathe)
+-        // soft shadow
+-        p.color = 0x33000000; canvas.drawOval(RectF(-43f, 67f, 43f, 82f), p)
+-        // legs and shoes
+-        p.color = Color.rgb(38, 43, 62); canvas.drawRoundRect(RectF(-23f, 39f, -5f, 70f), 8f, 8f, p); canvas.drawRoundRect(RectF(5f, 39f, 23f, 70f), 8f, 8f, p)
+-        p.color = Color.rgb(245, 190, 199); canvas.drawRoundRect(RectF(-27f, 64f, -3f, 75f), 7f, 7f, p); canvas.drawRoundRect(RectF(3f, 64f, 27f, 75f), 7f, 7f, p)
+-        // waving arm
+-        p.color = Color.rgb(255, 220, 202)
+-        if (waving) { canvas.save(); canvas.rotate(sin(t * 17f) * 22f, 29f, 5f); canvas.drawRoundRect(RectF(24f, -5f, 36f, 28f), 6f, 6f, p); canvas.restore() }
+-        else canvas.drawRoundRect(RectF(24f, -5f, 36f, 28f), 6f, 6f, p)
+-        canvas.drawRoundRect(RectF(-36f, -5f, -24f, 28f), 6f, 6f, p)
+-        // dress/body
+-        p.color = Color.rgb(255, 218, 232); canvas.drawRoundRect(RectF(-27f, -12f, 27f, 46f), 18f, 18f, p)
+-        p.color = Color.rgb(255, 246, 250); canvas.drawRoundRect(RectF(-9f, -10f, 9f, 34f), 6f, 6f, p)
+-        // hair back and side locks
+-        p.color = Color.rgb(76, 43, 75); canvas.drawRoundRect(RectF(-39f, -64f + hairSwing, 39f, 22f), 29f, 29f, p)
+-        canvas.drawRoundRect(RectF(-37f, -35f, -25f, 34f + hairSwing), 8f, 8f, p); canvas.drawRoundRect(RectF(25f, -35f, 37f, 34f - hairSwing), 8f, 8f, p)
+-        // face
+-        p.color = Color.rgb(255, 224, 207); canvas.drawOval(RectF(-29f, -58f, 29f, -5f), p)
+-        // bangs
+-        p.color = Color.rgb(91, 51, 83); canvas.drawOval(RectF(-31f, -67f, 31f, -31f), p); p.color = Color.rgb(255, 224, 207); canvas.drawOval(RectF(-24f, -47f, 24f, -7f), p)
+-        p.color = Color.rgb(91, 51, 83); canvas.drawOval(RectF(-28f, -62f, 28f, -35f), p)
+-        // eyes / blink
+-        if (!blink) {
+-            p.color = Color.rgb(69, 48, 88); canvas.drawOval(RectF(-17f, -31f, -8f, -17f), p); canvas.drawOval(RectF(8f, -31f, 17f, -17f), p)
+-            p.color = Color.WHITE; canvas.drawCircle(-12f, -27f, 3f, p); canvas.drawCircle(13f, -27f, 3f, p)
+-        } else { p.color = Color.rgb(69, 48, 88); p.strokeWidth = 2.4f; canvas.drawLine(-17f, -23f, -8f, -23f, p); canvas.drawLine(8f, -23f, 17f, -23f, p) }
+-        // blush and smile
+-        p.color = 0x55F08095; canvas.drawOval(RectF(-25f, -19f, -15f, -13f), p); canvas.drawOval(RectF(15f, -19f, 25f, -13f), p)
+-        p.color = Color.rgb(171, 76, 100); p.strokeWidth = 2f; p.style = Paint.Style.STROKE; canvas.drawArc(RectF(-5f, -17f, 5f, -9f), 10f, 160f, false, p); p.style = Paint.Style.FILL
+-        // bow
+-        p.color = Color.rgb(255, 125, 174); canvas.drawCircle(24f, -54f, 8f, p); canvas.drawCircle(34f, -54f, 8f, p); p.color = Color.rgb(255, 190, 215); canvas.drawCircle(29f, -54f, 4f, p)
+-        canvas.restore()
+-        postInvalidateDelayed(40)
+-    }
+-}
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
+index 8a21d20..9d8a65c 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
+@@ -1,15 +1,20 @@
+ package ai.moeru.airi_pocket
+ 
++import android.Manifest
++import android.content.pm.PackageManager
+ import android.graphics.Color
+ import android.net.Uri
+ import android.net.http.SslError
++import android.os.Bundle
+ import android.os.SystemClock
+ import android.view.ViewGroup
++import android.webkit.PermissionRequest
+ import android.webkit.RenderProcessGoneDetail
+ import android.webkit.SslErrorHandler
+ import android.webkit.WebView
+ import com.getcapacitor.Bridge
+ import com.getcapacitor.BridgeActivity
++import com.getcapacitor.BridgeWebChromeClient
+ import com.getcapacitor.BridgeWebViewClient
+ import com.getcapacitor.Logger
+ import com.getcapacitor.WebViewListener
+@@ -28,20 +33,45 @@ class MainActivity : BridgeActivity() {
+ 
+         // Kept outside the activity, which is created again after the renderer is lost.
+         private var lastRendererLossAt = 0L
++
++        /**
++         * When the companion started the app only to get her back, so the app stays behind what the owner does now.
++         * Not an extra of the intent: after a kill, Android builds the activity again with its old intent.
++         */
++        internal var behindRequestedAt = 0L
++
++        internal var current: MainActivity? = null
++            private set
++        internal var inFront = false
++            private set
+     }
+ 
++    private var startBehind = false
++    // Where the WebView goes when the companion gives it back.
++    private var stageHome: ViewGroup? = null
++
+     private val webSocketBridgeClient = createHostWebSocketClient()
+     private var webSocketBridge: HostWebSocketBridge? = null
+ 
++    override fun onCreate(savedInstanceState: Bundle?) {
++        startBehind = behindRequestedAt != 0L && SystemClock.elapsedRealtime() - behindRequestedAt < 15_000
++        behindRequestedAt = 0L
++        super.onCreate(savedInstanceState)
++        current = this
++        if (startBehind) moveTaskToBack(true)
++    }
++
+     override fun load() {
+         CrashReport.install(this)
+         registerPlugin(MicrophonePermissionPlugin::class.java)
+         registerPlugin(FloatingCompanionPlugin::class.java)
+         registerPlugin(DeviceSpeechPlugin::class.java)
++        registerPlugin(PhoneControlPlugin::class.java)
+         super.load()
+ 
+         val bridge = bridge ?: return
+         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
++        bridge.webView.webChromeClient = MicrophoneAccess(bridge)
+         bridge.addWebViewListener(RendererRecovery())
+         bridge.webView.addJavascriptInterface(CrashNotes(applicationContext), "AiriCrashNotes")
+         CrashReport.show(this)
+@@ -56,19 +86,54 @@ class MainActivity : BridgeActivity() {
+ 
+     override fun onResume() {
+         super.onResume()
++        if (startBehind) {
++            // Android gives the microphone to a service only when it starts while the app is in front, so also now.
++            CompanionService.sync(this)
++            moveTaskToBack(true)
++            return
++        }
++        inFront = true
+         CrashReport.setOnScreen(this, true)
++        takeStageBack()
++        CompanionService.sync(this)
+     }
+ 
+     override fun onPause() {
++        inFront = false
+         CrashReport.setOnScreen(this, false)
+         super.onPause()
+     }
+ 
++    override fun onStop() {
++        super.onStop()
++        startBehind = false
++        // The app stays in the list of recent apps. Android ends an app that is hidden there as soon as another app
++        // opens, in the middle of what she does. A swipe there closes the app too, and then she starts it again.
++        handStageToCompanion()
++    }
++
+     override fun onDestroy() {
++        if (current === this) current = null
++        // The bridge destroys the WebView with the activity, so the companion must not show it anymore.
++        CompanionService.instance?.let { if (it.holdsStage) it.lostStage() }
+         webSocketBridge?.dispose()
+         super.onDestroy()
+     }
+ 
++    /** Moves the character's WebView into the window over other apps. Does nothing while the app is in front. */
++    internal fun handStageToCompanion() {
++        val companion = CompanionService.instance ?: return
++        val webView = bridge?.webView ?: return
++        if (inFront || isFinishing || isDestroyed || companion.holdsStage) return
++        stageHome = webView.parent as? ViewGroup ?: return
++        companion.holdStage(webView)
++    }
++
++    internal fun takeStageBack() {
++        val webView = CompanionService.instance?.releaseStage() ?: return
++        stageHome?.addView(webView, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++    }
++
+     internal fun evaluateJavascriptForTesting(script: String, callback: (String?) -> Unit) {
+         bridge?.webView?.let { webView ->
+             webView.post {
+@@ -101,6 +166,24 @@ class MainActivity : BridgeActivity() {
+         }
+     }
+ 
++    /**
++     * Gives the page the microphone at once when the owner already allowed it.
++     *
++     * Capacitor asks through the activity, and that answer arrives only when the app is in front. On the home screen
++     * the page would wait for it forever, and she could not hear.
++     */
++    private inner class MicrophoneAccess(private val bridge: Bridge) : BridgeWebChromeClient(bridge) {
++        override fun onPermissionRequest(request: PermissionRequest) {
++            val onlyMicrophone = request.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
++            val ownPage = request.origin?.host == Uri.parse(bridge.localUrl.orEmpty()).host
++            if (onlyMicrophone && ownPage && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
++                request.grant(request.resources)
++            } else {
++                super.onPermissionRequest(request)
++            }
++        }
++    }
++
+     // Without this, Android closes the whole app when the WebView renderer crashes or is killed to free memory.
+     private inner class RendererRecovery : WebViewListener() {
+         override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+@@ -117,14 +200,17 @@ class MainActivity : BridgeActivity() {
+             val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
+             lastRendererLossAt = now
+             // A screen that fails again at once would restart forever, so Android closes the app then.
++            val companion = CompanionService.instance?.takeIf { it.holdsStage }
+             if (repeating) {
+                 CrashReport.markCrashLoop(this@MainActivity)
+-                return false
++                // On the home screen the drawn girl takes over instead, and she tries again later.
++                if (companion == null) return false
+             }
+ 
++            companion?.dropStage()
+             (webView.parent as? ViewGroup)?.removeView(webView)
+             webView.destroy()
+-            recreate()
++            if (repeating) finish() else recreate()
+             return true
+         }
+     }
+diff --git a/apps/stage-pocket/capacitor.config.ts b/apps/stage-pocket/capacitor.config.ts
+index c471e91..ccf3a97 100644
+--- a/apps/stage-pocket/capacitor.config.ts
++++ b/apps/stage-pocket/capacitor.config.ts
+@@ -10,6 +10,8 @@ const config: CapacitorConfig = {
+   appId,
+   appName: 'AIRI',
+   webDir: 'dist',
++  // The code scanner and the crash reporter only add size, because this app has no page or report that uses them.
++  includePlugins: ['@capacitor/app', '@capacitor/keyboard', '@capacitor/local-notifications', 'capacitor-native-settings'],
+   server: serverURL
+     ? {
+         url: serverURL,
+diff --git a/apps/stage-pocket/public/webview-compat.js b/apps/stage-pocket/public/webview-compat.js
+index 8f49aeb..58ed77c 100644
+--- a/apps/stage-pocket/public/webview-compat.js
++++ b/apps/stage-pocket/public/webview-compat.js
+@@ -5,7 +5,7 @@
+ //   sending a message: "Promise.withResolvers is not a function"
+ //   the Gemini "Ping API" test: "e is not async iterable"
+ //
+-// The app itself does not start below Chromium 110, so nothing older is shimmed.
++// The app starts from Chromium 103 with these shims, so nothing older is shimmed.
+ // The shims reach the page only, not its Web Workers.
+ //
+ // index.html loads this as a classic script, so it runs before every ES module.
+@@ -18,6 +18,27 @@
+       Object.defineProperty(target, name, { configurable: true, writable: true, value })
+   }
+ 
++  // Chromium 110. The app does not start without toSorted.
++  install(Array.prototype, 'toSorted', function (compare) {
++    return Array.from(this).sort(compare)
++  })
++  install(Array.prototype, 'toReversed', function () {
++    return Array.from(this).reverse()
++  })
++  install(Array.prototype, 'toSpliced', function (...change) {
++    const copy = Array.from(this)
++    copy.splice(...change)
++    return copy
++  })
++  install(Array.prototype, 'with', function (index, value) {
++    const copy = Array.from(this)
++    const place = index < 0 ? copy.length + index : index
++    if (place < 0 || place >= copy.length)
++      throw new RangeError('Invalid index')
++    copy[place] = value
++    return copy
++  })
++
+   // Chromium 116
+   install(AbortSignal, 'any', (signals) => {
+     const controller = new AbortController()
+diff --git a/apps/stage-pocket/src/App.vue b/apps/stage-pocket/src/App.vue
+index 6d077b5..0a495aa 100644
+--- a/apps/stage-pocket/src/App.vue
++++ b/apps/stage-pocket/src/App.vue
+@@ -27,6 +27,7 @@ import { RouterView, useRouter } from 'vue-router'
+ import { toast, Toaster } from 'vue-sonner'
+ 
+ import { useDevicePermissions } from './composables/device-permissions'
++import { useCompanion } from './modules/companion'
+ import { installCrashNotes, recoverFromCrashLoop } from './modules/crash-notes'
+ import { installDeviceSpeech } from './modules/device-speech'
+ import { setUpGeminiVoice } from './modules/gemini-voice-setup'
+@@ -112,6 +113,9 @@ async function loadStartup() {
+   }
+ }
+ 
++// She lives over the home screen too, and she can use the phone.
++useCompanion()
++
+ onMounted(() => {
+   void startup.run('route', () => router.isReady()).catch(error => console.error('Initial route failed:', error))
+   void loadStartup()
+diff --git a/apps/stage-pocket/src/main.ts b/apps/stage-pocket/src/main.ts
+index 3272b93..555bc84 100644
+--- a/apps/stage-pocket/src/main.ts
++++ b/apps/stage-pocket/src/main.ts
+@@ -1,7 +1,6 @@
+ import type { Plugin } from 'vue'
+ import type { Router, RouteRecordRaw } from 'vue-router'
+ 
+-import Tres from '@tresjs/core'
+ import NProgress from 'nprogress'
+ 
+ import { App as CapacitorApp } from '@capacitor/app'
+@@ -16,14 +15,7 @@ import { trackButtonPlugin } from '@proj-airi/stage-ui/directives/track-button'
+ import { browserAuthorizationHandler, registerAuthorizationHandler } from '@proj-airi/stage-ui/libs/auth'
+ import { registerFeatureFlagClientVersionProvider } from '@proj-airi/stage-ui/libs/feature-flags'
+ import { setupSynced } from '@proj-airi/stage-ui/libs/pinia'
+-import {
+-  captureErrorReport,
+-  configureAnalyticsAdapter,
+-  readCachedErrorReportingEnabled,
+-  startErrorReporting,
+-} from '@proj-airi/stage-ui/libs/product-signals'
+ import { settingsSearch } from '@proj-airi/stage-ui/libs/settings-search'
+-import { useSettingsAnalytics } from '@proj-airi/stage-ui/stores/settings/analytics'
+ import { MotionPlugin } from '@vueuse/motion'
+ import { createPinia } from 'pinia'
+ import { setupLayouts } from 'virtual:generated-layouts'
+@@ -37,18 +29,13 @@ import { installDeepLinks } from './modules/deep-links'
+ import { i18n } from './modules/i18n'
+ import { WebAuthentication } from './modules/web-authentication'
+ 
+-import '@proj-airi/font-cjkfonts-allseto/index.css'
+-import '@proj-airi/font-xiaolai/index.css'
+ import '@unocss/reset/tailwind.css'
+ import 'splitpanes/dist/splitpanes.css'
+ import 'vue-sonner/style.css'
+ import './styles/main.css'
+ import 'uno.css'
+ 
+-configureAnalyticsAdapter(async (options) => {
+-  const { loadAnalyticsProviders } = await import('@proj-airi/stage-ui/libs/product-signals/providers')
+-  return loadAnalyticsProviders(options)
+-})
++// This app reports nothing to the AIRI project: no usage events and no crash reports. She reads the screen and the messages.
+ 
+ if (Capacitor.isNativePlatform()) {
+   registerFeatureFlagClientVersionProvider(async () => (await CapacitorApp.getInfo()).version)
+@@ -75,8 +62,11 @@ else {
+ }
+ 
+ // The settings search lists only what these modules hold. Each module decides at runtime whether it is on.
+-for (const [name, source] of Object.entries(settingsSearchModules))
+-  settingsSearch.provide(name, source)
++const removedPages = ['settings:account', 'settings:connection', 'settings:flux', 'settings:usage', 'modules:wake-words', 'modules:stickers', 'modules:recipes', 'providers:comfyui']
++for (const [name, source] of Object.entries(settingsSearchModules)) {
++  if (!removedPages.includes(name))
++    settingsSearch.provide(name, source)
++}
+ 
+ const pinia = createPinia()
+ 
+@@ -108,34 +98,7 @@ async function bootstrap() {
+   registerProfileReloadHandler(() => window.location.reload())
+ 
+   const app = createApp(App)
+-  let storageReady = false
+-  let settleStorage!: () => void
+-  const storageSettled = new Promise<void>(resolve => settleStorage = resolve)
+-  startErrorReporting(
+-    app,
+-    () => storageReady ? useSettingsAnalytics(pinia).analyticsEnabled : readCachedErrorReportingEnabled(),
+-    async (options) => {
+-      // The native SDK reads the switch once, when it starts. Start it after the profile storage opens, so it reads
+-      // the saved switch. Errors before that wait in the error reporting queue.
+-      await storageSettled
+-      const { createSentryAdapter } = await import('./modules/sentry')
+-      return createSentryAdapter(options)
+-    },
+-  )
+-
+-  let profile: Awaited<ReturnType<typeof bootstrapClientStorage>>['profile']
+-  try {
+-    ({ profile } = await bootstrapClientStorage())
+-    storageReady = true
+-  }
+-  catch (error) {
+-    captureErrorReport(error, { phase: 'storage-bootstrap', surface: 'mobile' })
+-    throw error
+-  }
+-  finally {
+-    settleStorage()
+-  }
+-
++  const { profile } = await bootstrapClientStorage()
+   const synced = setupSynced({ profileId: profile.id })
+   pinia.use(synced.pinia)
+ 
+@@ -147,7 +110,6 @@ async function bootstrap() {
+     .use(router)
+     .use(pinia)
+     .use(i18n)
+-    .use(Tres)
+     .use(trackButtonPlugin)
+     .mount('#app')
+ }
+diff --git a/apps/stage-pocket/src/modules/device-speech.ts b/apps/stage-pocket/src/modules/device-speech.ts
+index 067d61b..a46b846 100644
+--- a/apps/stage-pocket/src/modules/device-speech.ts
++++ b/apps/stage-pocket/src/modules/device-speech.ts
+@@ -1,7 +1,11 @@
+ import { Capacitor, registerPlugin } from '@capacitor/core'
++import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
+ import { registerDeviceSpeech } from '@proj-airi/stage-ui/libs/speech/device-speech'
+ 
++defineDeviceSetting('pocket', 'fast-voice')
++
+ interface DeviceSpeechPlugin {
++  prepare: () => Promise<void>
+   synthesize: (options: { text: string, language?: string }) => Promise<{ data: string }>
+ }
+ 
+@@ -10,11 +14,23 @@ const DeviceSpeech = registerPlugin<DeviceSpeechPlugin>('DeviceSpeech')
+ // An engine that never answers must not leave a reply waiting forever.
+ const TIMEOUT_MS = 20_000
+ 
++/** The owner wants the voice of the phone, which answers sooner than the Gemini voice and sounds simpler. */
++export function useFastVoice() {
++  return useDeviceSetting('pocket.fast-voice', false)
++}
++
++/** Starts the engine, so her first words do not wait for it. */
++export function prepareDeviceSpeech() {
++  if (Capacitor.getPlatform() === 'android')
++    void DeviceSpeech.prepare().catch(() => {})
++}
++
+ /** Offers the text-to-speech engine of the phone as a voice for when the online voice cannot speak. */
+ export function installDeviceSpeech() {
+   if (Capacitor.getPlatform() !== 'android')
+     return
+ 
++  const fastVoice = useFastVoice()
+   registerDeviceSpeech(async (text, language, signal) => {
+     signal.throwIfAborted()
+     let timer: ReturnType<typeof setTimeout> | undefined
+@@ -31,5 +47,5 @@ export function installDeviceSpeech() {
+     finally {
+       clearTimeout(timer)
+     }
+-  })
++  }, () => fastVoice.value)
+ }
+diff --git a/apps/stage-pocket/src/modules/floating-companion.ts b/apps/stage-pocket/src/modules/floating-companion.ts
+index 3f64a11..0b17ee1 100644
+--- a/apps/stage-pocket/src/modules/floating-companion.ts
++++ b/apps/stage-pocket/src/modules/floating-companion.ts
+@@ -1,11 +1,27 @@
+ import { registerPlugin } from '@capacitor/core'
+ 
++/** What she needs from Android. `launch` is Huawei's own list of apps that may stay open. Android cannot report its state. */
++export type CompanionPermission = 'overlay' | 'microphone' | 'accessibility' | 'notificationAccess' | 'contacts' | 'calls' | 'battery' | 'notifications'
++
++export interface CompanionStatus {
++  enabled: boolean
++  /** Her window over other apps exists. */
++  running: boolean
++  /** The page shows in her window now, not in the app. */
++  held: boolean
++  huawei: boolean
++  allowed: Record<CompanionPermission, boolean>
++}
++
+ export interface FloatingCompanionPlugin {
+-  checkOverlayPermission(): Promise<{ granted: boolean }>
+-  requestOverlayPermission(): Promise<{ openedSettings: boolean }>
+-  start(): Promise<{ started: boolean }>
+-  stop(): Promise<{ stopped: boolean }>
++  status: () => Promise<CompanionStatus>
++  request: (options: { permission: CompanionPermission | 'launch' }) => Promise<void>
++  setEnabled: (options: { enabled: boolean }) => Promise<void>
++  setReady: (options: { ready: boolean }) => Promise<void>
++  /** Shows text above her. It stays without `hideAfterMs`, and an empty text removes it. */
++  say: (options: { text: string, hideAfterMs?: number }) => Promise<void>
++  setTalking: (options: { state: 'off' | 'listening' | 'thinking' }) => Promise<void>
+ }
+ 
+-/** Android-only floating companion controls. Web/iOS builds should handle plugin absence gracefully. */
++/** Android only. See FloatingCompanionPlugin.kt and CompanionService.kt. */
+ export const FloatingCompanion = registerPlugin<FloatingCompanionPlugin>('FloatingCompanion')
+diff --git a/apps/stage-pocket/src/modules/sentry.ts b/apps/stage-pocket/src/modules/sentry.ts
+deleted file mode 100644
+index c9e200a..0000000
+--- a/apps/stage-pocket/src/modules/sentry.ts
++++ /dev/null
+@@ -1,25 +0,0 @@
+-import type { ErrorReportingAdapter, ErrorReportingAdapterOptions } from '@proj-airi/stage-ui/libs/product-signals/error-reporting'
+-
+-import { SENTRY_PROJECTS, sharedSentryOptions } from '@proj-airi/stage-shared/analytics/sentry'
+-import { captureException, init, setUser } from '@sentry/capacitor'
+-
+-/**
+- * Starts `@sentry/capacitor` for the mobile app, with its bundled `@sentry/browser`.
+- *
+- * The iOS and Android SDKs send native crashes without `beforeSend`, so they start only when the switch is on at app
+- * start. A crash in a session where the user turned the switch off stays on the device. A later start sends it only
+- * when the switch is on again.
+- */
+-export function createSentryAdapter({ isEnabled, beforeSend }: ErrorReportingAdapterOptions): ErrorReportingAdapter {
+-  init({
+-    ...sharedSentryOptions,
+-    dsn: SENTRY_PROJECTS.mobile.dsn,
+-    sampleRate: SENTRY_PROJECTS.mobile.sampleRate,
+-    environment: import.meta.env.MODE,
+-    beforeSend,
+-    enableNative: isEnabled(),
+-    // Native sessions skip `beforeSend`, as the JavaScript ones do.
+-    enableAutoSessionTracking: false,
+-  })
+-  return { captureException, setUser }
+-}
+diff --git a/apps/stage-pocket/src/pages/index.vue b/apps/stage-pocket/src/pages/index.vue
+index 30d7d95..a59fece 100644
+--- a/apps/stage-pocket/src/pages/index.vue
++++ b/apps/stage-pocket/src/pages/index.vue
+@@ -5,7 +5,7 @@ import MobileInteractiveArea from '@proj-airi/stage-layouts/components/Layouts/M
+ 
+ import { BackgroundProvider } from '@proj-airi/stage-layouts/components/Backgrounds'
+ import { useBackgroundThemeColor } from '@proj-airi/stage-layouts/composables/theme-color'
+-import { useBackgroundStore } from '@proj-airi/stage-layouts/stores/background'
++import { BackgroundKind, useBackgroundStore } from '@proj-airi/stage-layouts/stores/background'
+ import { IS_DEV } from '@proj-airi/stage-shared'
+ import { CharacterRail } from '@proj-airi/stage-ui/components'
+ import { ViewControlSlider, WidgetStage } from '@proj-airi/stage-ui/components/scenes'
+@@ -19,6 +19,8 @@ import { useRouter } from 'vue-router'
+ 
+ import WebSocketStatusButton from '../components/websocket-status-button.vue'
+ 
++import { COMPANION_FPS, companionMode } from '../modules/companion'
++
+ const paused = ref(false)
+ const modelRenderState = ref<'pending' | 'loading' | 'mounted'>('pending')
+ const modelRenderError = ref<Error>()
+@@ -45,21 +47,29 @@ const positionCursor = useMouse()
+ const breakpoints = useBreakpoints(breakpointsTailwind)
+ const isMobile = breakpoints.smaller('md')
+ const stageViewport = shallowRef({ height: 0, offsetTop: 0 })
+-const stageSurfaceStyle = computed(() => isMobile.value
+-  ? {
+-      position: 'fixed' as const,
+-      inset: '0',
+-      height: stageViewport.value.height > 0 ? `${stageViewport.value.height}px` : '100dvh',
+-      transform: `translate3d(0, ${stageViewport.value.offsetTop}px, 0)`,
+-      willChange: 'transform',
+-    }
+-  : undefined)
++const stageSurfaceStyle = computed(() => companionMode.value
++  // The chat that measures the visible height is hidden in her window.
++  ? { position: 'fixed' as const, inset: '0', height: '100dvh' }
++  : isMobile.value
++    ? {
++        position: 'fixed' as const,
++        inset: '0',
++        height: stageViewport.value.height > 0 ? `${stageViewport.value.height}px` : '100dvh',
++        transform: `translate3d(0, ${stageViewport.value.offsetTop}px, 0)`,
++        willChange: 'transform',
++      }
++    : undefined)
+ 
+ const backgroundStore = useBackgroundStore()
+ const { selectedOption, sampledColor } = storeToRefs(backgroundStore)
+ const backgroundSurface = useTemplateRef<InstanceType<typeof BackgroundProvider>>('backgroundSurface')
+ const { stageModelRenderer } = storeToRefs(useSettings())
+ 
++/** Only she shows over the home screen, without a scene behind her. */
++const background = computed(() => companionMode.value
++  ? { ...selectedOption.value, kind: BackgroundKind.Transparent }
++  : selectedOption.value)
++
+ const { syncBackgroundTheme } = useBackgroundThemeColor({ backgroundSurface, selectedOption, sampledColor })
+ onMounted(() => syncBackgroundTheme())
+ 
+@@ -75,7 +85,7 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
+   <BackgroundProvider
+     ref="backgroundSurface"
+     :class="['widgets top-widgets']"
+-    :background="selectedOption"
++    :background="background"
+     :style="stageSurfaceStyle"
+     :top-color="sampledColor"
+   >
+@@ -92,7 +102,7 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
+       </div>
+       <!-- page -->
+       <div :class="['relative min-h-0 flex flex-1 flex-row <md:flex-col']">
+-        <div :class="['relative min-h-0 min-w-0 flex-1']">
++        <div data-airi-stage :class="['relative min-h-0 min-w-0 flex-1']">
+           <div
+             v-if="!isMobile || stageModelRenderer !== 'live2d'"
+             :class="[
+@@ -106,7 +116,10 @@ const interactiveArea = useTemplateRef<InstanceType<typeof InteractiveArea>>('in
+             v-model:state="modelRenderState"
+             :class="['h-full w-full']"
+             :enable-orbit-controls="!isMobile"
+-            :paused="paused"
++            :paused="paused && !companionMode"
++            :max-fps="companionMode ? COMPANION_FPS : undefined"
++            :hide-shadow="companionMode"
++            :full-body="companionMode"
+             :focus-at="{
+               x: positionCursor.x.value,
+               y: positionCursor.y.value,
+diff --git a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+index 40a54fb..c4cf7b8 100644
+--- a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
++++ b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+@@ -1,29 +1,150 @@
+ <script setup lang="ts">
+-import { ref } from 'vue'
++import type { CompanionPermission, CompanionStatus } from '../../../modules/floating-companion'
++
++import { errorMessageFrom } from '@moeru/std'
++import { useIntervalFn } from '@vueuse/core'
++import { computed, onMounted, ref } from 'vue'
++
++import { useFastVoice } from '../../../modules/device-speech'
+ import { FloatingCompanion } from '../../../modules/floating-companion'
+-const status = ref('')
+-const busy = ref(false)
+-async function allowOverlay() { busy.value = true; try { await FloatingCompanion.requestOverlayPermission(); status.value = 'Enable “Display over other apps” for AIRI in Android settings, then return here.' } catch { status.value = 'This feature is available in the Android app only.' } finally { busy.value = false } }
+-async function start() { busy.value = true; try { const p = await FloatingCompanion.checkOverlayPermission(); if (!p.granted) { status.value = 'Overlay permission is needed first.'; return }; await FloatingCompanion.start(); status.value = 'Floating companion started. Drag to move, tap to open AIRI, long-press to hide.' } catch (e) { status.value = String(e) } finally { busy.value = false } }
+-async function stop() { busy.value = true; try { await FloatingCompanion.stop(); status.value = 'Floating companion stopped.' } catch { status.value = 'This feature is available in the Android app only.' } finally { busy.value = false } }
++
++interface Step {
++  id: CompanionPermission | 'launch'
++  title: string
++  why: string
++  /** What to press on the page that opens. */
++  how?: string
++}
++
++const steps: Step[] = [
++  { id: 'overlay', title: 'Show her on the home screen', why: 'She stays over the home screen and your other apps.', how: 'Turn on "Allow display over other apps".' },
++  { id: 'microphone', title: 'Let her hear you', why: 'You can talk to her from any screen.' },
++  { id: 'accessibility', title: 'Let her use the phone', why: 'She can read the screen and tap, type and scroll for you.', how: 'Open "Installed services" or "Downloaded apps", choose AIRI and turn it on.' },
++  { id: 'notificationAccess', title: 'Let her read notifications', why: 'She can read new messages to you and answer them.', how: 'Turn on AIRI in the list.' },
++  { id: 'contacts', title: 'Contacts', why: 'You can say "call Mum" instead of a number.' },
++  { id: 'calls', title: 'Phone calls', why: 'She can start a call after you say yes.' },
++  { id: 'battery', title: 'Keep running', why: 'Android then does not stop her to save battery.', how: 'Choose "Allow".' },
++  { id: 'notifications', title: 'Status notification', why: 'Android shows that she is running.' },
++]
++const huaweiStep: Step = { id: 'launch', title: 'Huawei: App launch', why: 'Huawei closes apps by itself. This is the setting that matters most for keeping her on the screen.', how: 'Find AIRI, turn off "Manage automatically", then turn on all three switches.' }
++
++const status = ref<CompanionStatus>()
++const problem = ref('')
++const fastVoice = useFastVoice()
++const shownSteps = computed(() => status.value?.huawei ? [...steps, huaweiStep] : steps)
++
++function allowed(id: Step['id']) {
++  return id !== 'launch' && status.value?.allowed[id] === true
++}
++
++async function refresh() {
++  status.value = await FloatingCompanion.status().catch(() => undefined)
++}
++
++async function run(action: () => Promise<void>) {
++  problem.value = ''
++  try {
++    await action()
++  }
++  catch (error) {
++    problem.value = errorMessageFrom(error) ?? 'That did not work.'
++  }
++  await refresh()
++}
++
++onMounted(refresh)
++// Android reports no change of these settings, so the page looks again while it is open.
++useIntervalFn(refresh, 1500)
+ </script>
++
+ <template>
+-  <section class="p-5 flex flex-col gap-4">
+-    <h2 class="text-xl font-semibold">Floating companion</h2>
+-    <p class="opacity-70">Show a movable animated chibi companion over other apps. Tap her to open AIRI and start a voice/chat session from the app. Android overlay permission is required. On Huawei P40, allow AIRI to run in the background if EMUI stops it.</p>
+-    <button class="rounded-xl p-3 border" :disabled="busy" @click="allowOverlay">Allow screen overlay</button>
+-    <button class="rounded-xl p-3 border" :disabled="busy" @click="start">Show floating AIRI</button>
+-    <button class="rounded-xl p-3 border" :disabled="busy" @click="stop">Hide floating AIRI</button>
+-    <p v-if="status" role="status" class="text-sm opacity-80">{{ status }}</p>
+-    <p class="text-xs opacity-60">The overlay draws a simple animated anime-style chibi girl natively. It is not a full Live2D model. The overlay tap opens the app; voice capture and Gemini chat run inside AIRI and require your configured provider and microphone permission.</p>
++  <section :class="['flex flex-col gap-4 pb-12']">
++    <p v-if="!status" :class="['text-sm text-neutral-500 dark:text-neutral-400']">
++      This page works in the Android app only.
++    </p>
++    <template v-else>
++      <button
++        type="button"
++        :aria-pressed="status.enabled"
++        :class="['flex items-center justify-between gap-4 rounded-xl p-4 text-left', 'bg-primary-500/10 text-neutral-800 dark:text-neutral-100']"
++        @click="run(() => FloatingCompanion.setEnabled({ enabled: !status!.enabled }))"
++      >
++        <span>
++          <span :class="['block text-lg font-medium']">AIRI on the home screen</span>
++          <span :class="['block text-sm text-neutral-500 dark:text-neutral-400']">
++            Tap her once and talk. Tap her again to stop her. Hold her to change her size and opacity or to open the app. Drag her to move her.
++          </span>
++        </span>
++        <span :class="['shrink-0 rounded-full px-3 py-1 text-sm font-medium', status.enabled ? 'bg-primary-500 text-white' : 'bg-neutral-300 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200']">
++          {{ status.enabled ? 'On' : 'Off' }}
++        </span>
++      </button>
++
++      <button
++        type="button"
++        :aria-pressed="fastVoice"
++        :class="['flex items-center justify-between gap-4 rounded-xl p-4 text-left', 'bg-neutral-100 dark:bg-neutral-800/70']"
++        @click="fastVoice = !fastVoice"
++      >
++        <span>
++          <span :class="['block font-medium text-neutral-800 dark:text-neutral-100']">Fastest voice</span>
++          <span :class="['block text-sm text-neutral-500 dark:text-neutral-400']">
++            She speaks with your phone's own voice. It starts sooner than the Gemini voice and has no daily limit, but it sounds simpler.
++          </span>
++        </span>
++        <span :class="['shrink-0 rounded-full px-3 py-1 text-sm font-medium', fastVoice ? 'bg-primary-500 text-white' : 'bg-neutral-300 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200']">
++          {{ fastVoice ? 'On' : 'Off' }}
++        </span>
++      </button>
++
++      <p v-if="problem" role="alert" :class="['text-sm text-red-600 dark:text-red-400']">
++        {{ problem }}
++      </p>
++
++      <ul :class="['flex flex-col gap-2']">
++        <li
++          v-for="step in shownSteps"
++          :key="step.id"
++          :class="['flex items-center justify-between gap-4 rounded-xl p-4', 'bg-neutral-100 dark:bg-neutral-800/70']"
++        >
++          <div>
++            <h3 :class="['font-medium text-neutral-800 dark:text-neutral-100']">
++              {{ step.title }}
++            </h3>
++            <p :class="['text-sm text-neutral-500 dark:text-neutral-400']">
++              {{ step.why }}
++            </p>
++            <p v-if="step.how && !allowed(step.id)" :class="['mt-1 text-sm text-neutral-700 dark:text-neutral-300']">
++              {{ step.how }}
++            </p>
++          </div>
++          <span v-if="allowed(step.id)" :class="['shrink-0 text-sm font-medium text-green-600 dark:text-green-400']">Allowed</span>
++          <button
++            v-else
++            type="button"
++            :class="['shrink-0 rounded-lg px-4 py-2 text-sm font-medium', 'bg-primary-500 text-white active:bg-primary-600']"
++            @click="run(() => FloatingCompanion.request({ permission: step.id }))"
++          >
++            {{ step.id === 'launch' ? 'Open' : 'Allow' }}
++          </button>
++        </li>
++      </ul>
++
++      <p :class="['text-sm text-neutral-500 dark:text-neutral-400']">
++        When she uses the phone for you, the text on the screen goes to the AI service that you chose. She asks before she sends, calls, pays or deletes, and she never reads password fields.
++      </p>
++    </template>
+   </section>
+ </template>
++
+ <route lang="yaml">
+ meta:
+   layout: settings
+-  title: Floating companion
++  title: Phone assistant
++  description: Keep AIRI on your home screen and let her use your phone
++  icon: i-solar:smartphone-bold-duotone
+   settingsEntry: true
+-  order: 11
++  order: 0
+   stageTransition:
+     name: slide
+ </route>
+diff --git a/apps/stage-pocket/src/pages/settings/system/index.vue b/apps/stage-pocket/src/pages/settings/system/index.vue
+index 06a1963..46cafd4 100644
+--- a/apps/stage-pocket/src/pages/settings/system/index.vue
++++ b/apps/stage-pocket/src/pages/settings/system/index.vue
+@@ -26,18 +26,6 @@ const settings = computed(() => [
+     icon: 'i-solar:shield-check-bold-duotone',
+     to: '/settings/system/permissions',
+   },
+-  {
+-    title: t('settings.pages.system.developer.title'),
+-    description: t('settings.pages.system.developer.description'),
+-    icon: 'i-solar:code-bold-duotone',
+-    to: '/settings/system/developer',
+-  },
+-  {
+-    title: 'Floating companion',
+-    description: 'Show a draggable AIRI launcher over other apps',
+-    icon: 'i-solar:widget-5-bold-duotone',
+-    to: '/settings/system/floating-companion',
+-  },
+   {
+     title: t('settings.pages.system.experimental.title'),
+     description: t('settings.pages.system.experimental.description'),
+diff --git a/apps/stage-pocket/src/styles/main.css b/apps/stage-pocket/src/styles/main.css
+index 9804ac5..578aed7 100755
+--- a/apps/stage-pocket/src/styles/main.css
++++ b/apps/stage-pocket/src/styles/main.css
+@@ -87,3 +87,15 @@ html.dark {
+     display: none;
+   }
+ }
++
++/* In the small window over the home screen only the character shows. See modules/companion.ts. */
++html.airi-companion,
++html.airi-companion body,
++html.airi-companion #app {
++  background: transparent !important;
++}
++
++html.airi-companion body > :not(#app),
++html.airi-companion [data-sonner-toaster] {
++  display: none !important;
++}
+diff --git a/apps/stage-pocket/vite.config.ts b/apps/stage-pocket/vite.config.ts
+index 8bd26c5..57a1ef8 100644
+--- a/apps/stage-pocket/vite.config.ts
++++ b/apps/stage-pocket/vite.config.ts
+@@ -22,16 +22,13 @@ import VueRouter from 'vue-router/vite'
+ 
+ import { tryCatch } from '@moeru/std'
+ import { localeRemap, serializeStartupFallbackLocales } from '@proj-airi/i18n'
+-import { paraformerBilingualZhEn, xAsrBilingualZhEnInt8, zipformerMultilingual } from '@proj-airi/provider-inference/sherpaw-transcription/models'
+ import { createSettingsSearch } from '@proj-airi/stage-pages/vite/settings-search'
+-import { sentrySourceMaps } from '@proj-airi/stage-shared/analytics/sentry-vite'
+-import { speakerModel } from '@proj-airi/stage-shared/speaker-model'
+-import { kwsModel } from '@proj-airi/stage-ui/libs/voice/kws-model-info'
+ import { Download } from '@proj-airi/unplugin-fetch/vite'
+ import { DownloadLive2DSDK } from '@proj-airi/unplugin-live2d-sdk/vite'
+-import { Sherpaw } from '@proj-airi/vite-plugin-sherpaw'
+ import { defineConfig } from 'vite'
+ 
++import { lightBuild } from './light/plugin'
++
+ // import { isEnvTruthy } from '@proj-airi/stage-shared'
+ function isEnvTruthy(value: string | undefined | null): boolean {
+   if (value == null)
+@@ -101,10 +98,12 @@ export default defineConfig({
+     },
+   },
+   build: {
+-    sourcemap: true,
++    // They made up a third of the web files, and this app reports no errors to a server that could use them.
++    sourcemap: false,
+   },
+   worker: {
+     format: 'es',
++    plugins: () => [lightBuild()],
+     rollupOptions: {
+       output: {
+         inlineDynamicImports: false,
+@@ -128,13 +127,7 @@ export default defineConfig({
+         })())],
+ 
+     Info(),
+-    // Transcription and voiceprint models stay remote. Pocket bundles the small wake word model, so detection works without a download.
+-    Sherpaw({
+-      models: [paraformerBilingualZhEn, zipformerMultilingual, xAsrBilingualZhEnInt8, kwsModel, speakerModel],
+-      developmentModels: [kwsModel],
+-      bundledModels: [kwsModel],
+-      cacheDir: sharedCacheDir,
+-    }),
++    lightBuild(),
+ 
+     Yaml(),
+ 
+@@ -161,12 +154,33 @@ export default defineConfig({
+           src: resolve(import.meta.dirname, '..', '..', 'packages', 'stage-pages', 'src', 'pages'),
+           exclude: base => [
+             ...base,
+-            '**/settings/connection/index.vue',
++            // Not needed for a phone assistant with the user's own API key.
++            '**/devtools/**',
++            '**/v2/**',
++            '**/settings/account/**',
++            '**/settings/connection/**',
++            '**/settings/flux.vue',
++            '**/settings/usage.vue',
++            '**/settings/modules/artistry.vue',
+             '**/settings/modules/beat-sync.vue',
++            '**/settings/modules/gaming-*.vue',
++            '**/settings/modules/hearing/voiceprint.vue',
++            '**/settings/modules/hearing/wake-words.vue',
++            '**/settings/modules/home-assistant.vue',
++            '**/settings/modules/mcp.vue',
++            '**/settings/modules/memory-long-term-recipes/**',
++            '**/settings/modules/messaging-*.vue',
++            '**/settings/modules/stickers.vue',
++            '**/settings/providers/artistry/**',
++            '**/settings/providers/*/official-provider*.vue',
++            '**/settings/providers/*/*-local-audio-*.vue',
++            '**/settings/providers/*/prompt-api.vue',
++            '**/settings/providers/*/kokoro-local.vue',
++            '**/settings/providers/*/apple-vision.vue',
+           ],
+         },
+       ],
+-      exclude: ['**/components/**'],
++      exclude: ['**/components/**', '**/settings/account/**', '**/devtools/**', '**/settings/connection/**', '**/settings/system/developer.vue'],
+       extendRoute: settingsSearch.extendRoute,
+     }),
+ 
+@@ -193,10 +207,7 @@ export default defineConfig({
+     VueDevTools(),
+ 
+     DownloadLive2DSDK(),
+-    Download('https://dist.ayaka.moe/live2d-models/hiyori_free_zh.zip', 'hiyori_free_zh.zip', 'live2d/models', { parentDir: stageUIAssetsRoot, cacheDir: sharedCacheDir }),
+     Download('https://dist.ayaka.moe/live2d-models/hiyori_pro_zh.zip', 'hiyori_pro_zh.zip', 'live2d/models', { parentDir: stageUIAssetsRoot, cacheDir: sharedCacheDir }),
+-    Download('https://dist.ayaka.moe/vrm-models/VRoid-Hub/AvatarSample-A/AvatarSample_A.vrm', 'AvatarSample_A.vrm', 'vrm/models/AvatarSample-A', { parentDir: stageUIAssetsRoot, cacheDir: sharedCacheDir }),
+-    Download('https://dist.ayaka.moe/vrm-models/VRoid-Hub/AvatarSample-B/AvatarSample_B.vrm', 'AvatarSample_B.vrm', 'vrm/models/AvatarSample-B', { parentDir: stageUIAssetsRoot, cacheDir: sharedCacheDir }),
+ 
+     ...isEnvTruthy(process.env.VITE_CAP_SYNC_IOS_AFTER_BUILD ?? '')
+       ? [{
+@@ -228,6 +239,5 @@ export default defineConfig({
+         return { define }
+       },
+     },
+-    sentrySourceMaps({ project: 'mobile', authToken: process.env.SENTRY_AUTH_TOKEN }),
+   ],
+ })
+diff --git a/packages/core-agent/src/index.ts b/packages/core-agent/src/index.ts
+index 041196d..02dac03 100644
+--- a/packages/core-agent/src/index.ts
++++ b/packages/core-agent/src/index.ts
+@@ -49,6 +49,7 @@ export {
+   isToolRelatedError,
+   modelKey,
+   streamFrom,
++  transientRetry,
+ } from './runtime/llm-service'
+ export { bareCommandWordOf, calledRecipeOf, commandOf, commandRecipeOf, commandRecipesOf, commandWordOf, commandWordsOf, decisionOptions, invocationsOf, isBackgroundRecipe, isStartableRecipe, judgeDecision, leadingNameOf, RECIPE_PERMISSION_KINDS, repeatedPermissionKinds, selectCommandRecipe, usableRecipes } from './runtime/recipe'
+ export type { DecisionAction, DecisionOption, DecisionQuestion, Recipe, RecipeCard, RecipeContent, RecipeDecision, RecipeHostLane, RecipePermission } from './runtime/recipe'
+diff --git a/packages/core-agent/src/runtime/llm-service.ts b/packages/core-agent/src/runtime/llm-service.ts
+index 180d519..87676c2 100644
+--- a/packages/core-agent/src/runtime/llm-service.ts
++++ b/packages/core-agent/src/runtime/llm-service.ts
+@@ -19,9 +19,11 @@ export { modelKey } from './request-context'
+  * Automatic retry for provider requests that fail with a temporary HTTP status
+  * before any stream event reaches the consumer.
+  */
+-const transientRetry = {
++export const transientRetry = {
++  /** Tells the host that a reply is late because the provider is busy or at its limit. */
++  onWait: undefined as ((error: unknown, delayMs: number) => void) | undefined,
+   /** Wait before each retry when the provider sends no usable `Retry-After`; its length caps the retry count. */
+-  backoffMs: [3_000, 6_000, 12_000],
++  backoffMs: [1_000, 4_000, 12_000],
+   /** Longest server-requested `Retry-After` to wait silently; a longer one fails the turn so the user decides. */
+   maxRetryAfterMs: 30_000,
+ }
+@@ -224,6 +226,7 @@ async function streamWithTransientRetry(input: StreamFromOptions) {
+       if (delayMs == null)
+         throw error
+       console.warn(`[llm] Retrying provider request in ${delayMs}ms (retry ${attempt + 1}/${transientRetry.backoffMs.length}):`, error)
++      transientRetry.onWait?.(error, delayMs)
+       await waitBeforeRetry(delayMs, input.options?.abortSignal)
+     }
+   }
+diff --git a/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.test.ts b/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.test.ts
+index 924f993..cd0730c 100644
+--- a/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.test.ts
++++ b/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.test.ts
+@@ -52,6 +52,19 @@ describe('providerGoogleGeminiAudioSpeech', () => {
+     expect(requestBody.generationConfig.temperature).toBeUndefined()
+   })
+ 
++  it('passes PCM on while it arrives', async () => {
++    const event = (data: string) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { data, mimeType: 'audio/l16;rate=24000' } }] } }] })}\r\n\r\n`
++    const fetchMock = vi.fn<typeof fetch>(async () => new Response(event('AAABAA==') + event('AgADAA=='), { headers: { 'Content-Type': 'text/event-stream' } }))
++    vi.stubGlobal('fetch', fetchMock)
++
++    const provider = await providerGoogleGeminiAudioSpeech.createProvider({ apiKey: 'test-key' }) as SpeechProvider
++    const response = await provider.speech('gemini-3.8-flash-lite-tts')({ input: 'Hello', voice: 'Leda', providerOptions: { speech: { outputFormat: 'pcm' } } })
++
++    expect(String(fetchMock.mock.calls[0]![0])).toContain(':streamGenerateContent')
++    expect(response.headers.get('Content-Type')).toBe('audio/pcm')
++    expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([0, 0, 1, 0, 2, 0, 3, 0])
++  })
++
+   it('does not double-wrap with PCM encoder when response already has WAV RIFF header', async () => {
+     // 'RIFF' in base64: 'UklGRg==' (0x52, 0x49, 0x46, 0x46)
+     const riffBase64 = 'UklGRgAAAA=='
+diff --git a/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.ts b/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.ts
+index e8c3b26..7d1bb90 100644
+--- a/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.ts
++++ b/packages/provider-inference/src/providers/cloud/google-gemini-audio-speech/index.ts
+@@ -1,3 +1,4 @@
++import type { GenerateContentResponse } from '@google/genai'
+ import type { SpeechModel, SpeechModelOptions } from '@xsai/audio'
+ 
+ import { GoogleGenAI } from '@google/genai'
+@@ -67,6 +68,38 @@ function decodeBase64(base64: string) {
+   return bytes
+ }
+ 
++/** Passes the raw PCM on as it arrives. The response resolves at the first audio, so a refused request still rejects. */
++async function streamPcm(chunks: AsyncGenerator<GenerateContentResponse>): Promise<Response> {
++  async function next(): Promise<Uint8Array | undefined> {
++    while (true) {
++      const { value, done } = await chunks.next()
++      if (done)
++        return undefined
++      const audio = value.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData?.data
++      if (audio)
++        return decodeBase64(audio)
++    }
++  }
++
++  let first = await next()
++  if (!first)
++    throw new Error('Gemini TTS response missing audio data')
++
++  return new Response(new ReadableStream<Uint8Array>({
++    async pull(controller) {
++      const bytes = first ?? await next()
++      first = undefined
++      if (bytes)
++        controller.enqueue(bytes)
++      else
++        controller.close()
++    },
++    async cancel() {
++      await chunks.return(undefined)
++    },
++  }), { status: 200, headers: { 'Content-Type': 'audio/pcm' } })
++}
++
+ function createSpeechModel(
+   apiKey: string,
+   baseUrl: string,
+@@ -87,7 +120,7 @@ function createSpeechModel(
+ 
+     const isGemini38 = resolvedModel.startsWith('gemini-3.8')
+     const temperature = typeof extraOptions?.temperature === 'number' ? extraOptions.temperature : undefined
+-    const response = await client.models.generateContent({
++    const request = {
+       model: resolvedModel,
+       contents: [{ parts: [{ text: options.input }] }],
+       config: {
+@@ -96,8 +129,13 @@ function createSpeechModel(
+           voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice || 'Kore' } },
+         },
+         ...(!isGemini38 && temperature !== undefined ? { temperature } : {}),
++        abortSignal: options.signal,
+       },
+-    })
++    }
++    // 24 kHz, 16 bit, mono, without a header.
++    if (options.providerOptions?.speech?.outputFormat === 'pcm')
++      return streamPcm(await client.models.generateContentStream(request))
++    const response = await client.models.generateContent(request)
+ 
+     const audio = response.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData?.data
+     if (!audio)
+diff --git a/packages/stage-layouts/src/components/Layouts/mobile-settings-drawer.vue b/packages/stage-layouts/src/components/Layouts/mobile-settings-drawer.vue
+index 6d54d93..ffad1f8 100644
+--- a/packages/stage-layouts/src/components/Layouts/mobile-settings-drawer.vue
++++ b/packages/stage-layouts/src/components/Layouts/mobile-settings-drawer.vue
+@@ -234,7 +234,8 @@ const characterVoiceIcon = computed(() => {
+       </BasicButton>
+     </template>
+     <div :class="['mobile-settings-actions select-none', keyboardNavigation && 'keyboard-navigation']">
+-      <div :class="['mb-4 overflow-hidden rounded-2xl bg-white dark:bg-neutral-800/60']">
++      <!-- This app has no AIRI account, so there is nothing to sign in to. -->
++      <div v-if="isAuthenticated" :class="['mb-4 overflow-hidden rounded-2xl bg-white dark:bg-neutral-800/60']">
+         <GhostButton
+           block size="unset"
+           :class="[
+diff --git a/packages/stage-pages/src/components/settings-general-fields.vue b/packages/stage-pages/src/components/settings-general-fields.vue
+index 155a3f7..8fad07f 100644
+--- a/packages/stage-pages/src/components/settings-general-fields.vue
++++ b/packages/stage-pages/src/components/settings-general-fields.vue
+@@ -1,7 +1,5 @@
+ <script setup lang="ts">
+ import { all } from '@proj-airi/i18n'
+-import { useAnalytics } from '@proj-airi/stage-ui/composables/use-analytics'
+-import { isAnalyticsAvailableInBuild } from '@proj-airi/stage-ui/libs/product-signals'
+ import { useSettings } from '@proj-airi/stage-ui/stores/settings'
+ import { FieldCheckbox, FieldCombobox, useTheme } from '@proj-airi/ui'
+ import { computed } from 'vue'
+@@ -17,15 +15,8 @@ const settings = useSettings()
+ const showStreamerMode = import.meta.env.RUNTIME_ENVIRONMENT === 'electron'
+ 
+ const showControlsIsland = computed(() => props.needsControlsIslandIconSizeSetting)
+-const showAnalyticsSettings = computed(() => isAnalyticsAvailableInBuild())
+-const analyticsToggleValue = computed({
+-  get: () => showAnalyticsSettings.value ? settings.analyticsEnabled : false,
+-  set: (value: boolean) => settings.analyticsEnabled = value,
+-})
+-
+ const { t } = useI18n()
+ const { themeMode } = useTheme()
+-const { privacyPolicyUrl } = useAnalytics()
+ 
+ const languages = computed(() => {
+   return Object.entries(all).map(([value, label]) => ({ value, label }))
+@@ -90,37 +81,6 @@ const languages = computed(() => {
+       :description="t('settings.streamer-mode.description')"
+     />
+ 
+-    <FieldCheckbox
+-      v-model="analyticsToggleValue"
+-      v-motion
+-      :disabled="!showAnalyticsSettings"
+-      :initial="{ opacity: 0, y: 10 }"
+-      :enter="{ opacity: 1, y: 0 }"
+-      :duration="250 + (5 * 10)"
+-      :delay="5 * 50"
+-      :label="t('settings.analytics.toggle.title')"
+-    >
+-      <template #description>
+-        <div :class="['flex', 'flex-col', 'gap-2', 'text-xs', 'leading-relaxed']">
+-          <p>{{ t('settings.analytics.notice.description') }}</p>
+-          <p>
+-            {{ t('settings.analytics.notice.privacyPrefix') }}
+-            <a
+-              :href="privacyPolicyUrl"
+-              target="_blank"
+-              rel="noopener noreferrer"
+-              :class="['underline', 'decoration-dotted']"
+-            >
+-              {{ t('settings.analytics.notice.privacyLink') }}
+-            </a>.
+-          </p>
+-          <p>
+-            {{ showAnalyticsSettings ? t('settings.analytics.notice.settingsHint') : t('settings.analytics.disabled.title') }}
+-          </p>
+-        </div>
+-      </template>
+-    </FieldCheckbox>
+-
+     <slot name="additional-fields" />
+ 
+     <div
+diff --git a/packages/stage-pages/src/pages/settings/memory/index.vue b/packages/stage-pages/src/pages/settings/memory/index.vue
+index bf1d2c4..5b22bc9 100644
+--- a/packages/stage-pages/src/pages/settings/memory/index.vue
++++ b/packages/stage-pages/src/pages/settings/memory/index.vue
+@@ -20,12 +20,6 @@ const entries = computed(() => [
+     title: t('settings.pages.modules.memory-long-term.memories.entry.title'),
+     description: t('settings.pages.modules.memory-long-term.memories.entry.description'),
+   },
+-  {
+-    to: '/settings/modules/memory-long-term-recipes',
+-    icon: 'i-solar:book-bookmark-bold-duotone',
+-    title: t('settings.pages.modules.memory-long-term.recipes.entry.title'),
+-    description: t('settings.pages.modules.memory-long-term.recipes.entry.description'),
+-  },
+   ...(featureFlags.isEnabled(CHAT_MIGRATION_FLAG.key)
+     ? [{
+         to: '/settings/data/migrate',
+diff --git a/packages/stage-pages/src/pages/settings/modules/hearing/index.vue b/packages/stage-pages/src/pages/settings/modules/hearing/index.vue
+index 00614b3..f5e3d25 100644
+--- a/packages/stage-pages/src/pages/settings/modules/hearing/index.vue
++++ b/packages/stage-pages/src/pages/settings/modules/hearing/index.vue
+@@ -2,8 +2,6 @@
+ import { HearingConfig, IconStatusItem, RippleGrid } from '@proj-airi/stage-ui/components'
+ import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
+ import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
+-import { useVoiceprintStore } from '@proj-airi/stage-ui/stores/voiceprint'
+-import { useWakeWordsStore } from '@proj-airi/stage-ui/stores/wake-words'
+ import { FieldCheckbox, FieldCombobox, FieldInput, FieldRange, SettingsCard } from '@proj-airi/ui'
+ import { storeToRefs } from 'pinia'
+ import { computed, watch } from 'vue'
+@@ -12,8 +10,6 @@ import { useI18n } from 'vue-i18n'
+ const { t } = useI18n()
+ const hearingStore = useHearingStore()
+ const { configured, autoSendEnabled, autoSendDelay, endJudgeEnabled, rephraseEnabled, rephraseProvider, rephraseModel } = storeToRefs(hearingStore)
+-const wakeWords = useWakeWordsStore()
+-const voiceprints = useVoiceprintStore()
+ 
+ const providersStore = useProviderStore()
+ const { configuredChatProvidersMetadata } = storeToRefs(providersStore)
+@@ -32,8 +28,7 @@ watch(rephraseProvider, (providerId, previous) => {
+ 
+ /**
+  * Detailed Hearing pages. A green status means that the page has nothing left to set up:
+- * a transcription provider is configured, every shared wake word pronunciation has a character that answers it,
+- * or the user has a voiceprint that the current voiceprint model can use.
++ * a transcription provider is configured.
+  */
+ const pages = computed(() => [
+   {
+@@ -44,22 +39,6 @@ const pages = computed(() => [
+     icon: 'i-solar:soundwave-bold-duotone',
+     configured: configured.value,
+   },
+-  {
+-    id: 'wake-words',
+-    to: '/settings/modules/hearing/wake-words',
+-    name: t('settings.pages.modules.hearing.wake-words.title'),
+-    description: t('settings.pages.modules.hearing.wake-words.description'),
+-    icon: 'i-solar:bell-bing-bold-duotone',
+-    configured: wakeWords.catalog.active.length > 0 && wakeWords.catalog.conflicts.every(conflict => conflict.owner),
+-  },
+-  {
+-    id: 'voiceprint',
+-    to: '/settings/modules/hearing/voiceprint',
+-    name: t('settings.pages.modules.hearing.voiceprint.title'),
+-    description: t('settings.pages.modules.hearing.voiceprint.description'),
+-    icon: 'i-solar:user-speak-rounded-bold-duotone',
+-    configured: voiceprints.usable.length > 0,
+-  },
+ ])
+ </script>
+ 
+diff --git a/packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/index.vue b/packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/index.vue
+index 45fd900..b6ea39e 100644
+--- a/packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/index.vue
++++ b/packages/stage-pages/src/pages/settings/modules/memory-long-term-recipes/index.vue
+@@ -325,18 +325,6 @@ async function toggleRecipeEnabled(id: string, value: boolean) {
+               <span :class="['min-w-0 flex-1 truncate']">{{ t(builtinOf(item)!.titleKey) }}</span>
+               <Checkbox v-if="item === 'builtin:reply-cards'" v-model="replyCardsEnabled" :aria-label="t(`${KEY}.enabled`, { name: t(builtinOf(item)!.titleKey) })" />
+               <Checkbox v-else-if="item === 'builtin:questions'" v-model="askQuestionsEnabled" :aria-label="t(`${KEY}.enabled`, { name: t(builtinOf(item)!.titleKey) })" />
+-              <RouterLink
+-                v-else
+-                to="/settings/modules/stickers"
+-                :class="[
+-                  'flex items-center gap-0.5', 'rounded-lg', 'py-1 pl-2 pr-1',
+-                  'text-xs font-normal', 'text-neutral-500 dark:text-neutral-400',
+-                  'transition-colors duration-150', 'hover:bg-neutral-200 hover:text-neutral-800 dark:hover:bg-neutral-700 dark:hover:text-neutral-100',
+-                ]"
+-              >
+-                {{ t(`${KEY}.builtin.stickers.library`) }}
+-                <span :class="['i-mingcute:right-line', 'text-sm']" aria-hidden="true" />
+-              </RouterLink>
+             </div>
+             <span :class="['-mt-1.5', 'text-[11px]', 'text-neutral-500 dark:text-neutral-400']">{{ t(`${KEY}.builtin.source`) }}</span>
+             <p :class="['text-xs', 'text-neutral-700 dark:text-neutral-300']">
+diff --git a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
+index eef62db..4e74d3a 100644
+--- a/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
++++ b/packages/stage-ui-live2d/src/components/scenes/Live2D.vue
+@@ -37,6 +37,12 @@ const props = withDefaults(defineProps<{
+   themeColorsHueDynamic?: boolean
+   /** Drives the bubble above the character. */
+   presence?: PresenceBubbleState
++  /** Limits the frames per second below the user's own setting. */
++  maxFps?: number
++  /** Draws the character without the shadow behind it, for a stage without a background. */
++  hideShadow?: boolean
++  /** Shows the whole character from head to feet, whatever the user's own view is. */
++  fullBody?: boolean
+ }>(), {
+   presence: () => presenceBubbleIdle,
+   paused: false,
+@@ -76,6 +82,8 @@ const {
+   live2dRenderScale,
+   live2dShadowEnabled,
+ } = storeToRefs(useSettingsLive2d())
++/** The setting uses 0 for no limit. */
++const effectiveMaxFps = computed(() => props.maxFps ? Math.min(props.maxFps, live2dMaxFps.value || props.maxFps) : live2dMaxFps.value)
+ const universalMotionEnabled = computed(() => live2dMotionDriver.value === 'universal')
+ const magicMotionEnabled = computed(() => live2dMotionDriver.value === 'magic')
+ const {
+@@ -248,7 +256,7 @@ defineExpose({
+       :width="width"
+       :height="height"
+       :resolution="live2dRenderScale"
+-      :max-fps="live2dMaxFps"
++      :max-fps="effectiveMaxFps"
+       @error="emit('error', $event)"
+     >
+       <Live2DModel
+@@ -273,7 +281,8 @@ defineExpose({
+         :live2d-auto-blink-enabled="live2dAutoBlinkEnabled"
+         :live2d-force-auto-blink-enabled="live2dForceAutoBlinkEnabled"
+         :live2d-expression-enabled="live2dExpressionEnabled"
+-        :live2d-shadow-enabled="live2dShadowEnabled"
++        :live2d-shadow-enabled="live2dShadowEnabled && !hideShadow"
++        :full-body="fullBody"
+         :screen-ambient-light-active="screenAmbientLightEnabled && screenAmbientLightActive"
+         :screen-ambient-light-filter-options="screenAmbientLightFilterOptions"
+         :screen-ambient-light-environment="screenAmbientLightEnvironment"
+@@ -284,7 +293,7 @@ defineExpose({
+         @error="emit('error', $event)"
+       />
+       <Live2DPresenceBubble
+-        v-if="app"
++        v-if="app && !fullBody"
+         :app="app"
+         :head-anchor="() => live2dModelRef?.headAnchor()"
+         :state="props.presence"
+diff --git a/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue b/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
+index 096edb4..82200cd 100644
+--- a/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
++++ b/packages/stage-ui-live2d/src/components/scenes/live2d/Model.vue
+@@ -83,6 +83,8 @@ const props = withDefaults(defineProps<{
+   live2dForceAutoBlinkEnabled?: boolean
+   live2dExpressionEnabled?: boolean
+   live2dShadowEnabled?: boolean
++  /** Fits the whole character into the stage, from her head to her feet, whatever the user's own view is. */
++  fullBody?: boolean
+   screenAmbientLightActive?: boolean
+   screenAmbientLightFilterOptions?: AmbientLightFilterOptions
+   screenAmbientLightEnvironment?: AmbientLightEnvironment
+@@ -197,14 +199,52 @@ const modelNormalizeParams = useFitModel(
+   () => ({ width: initialModelWidth.value, height: initialModelHeight.value }),
+ )
+ 
+-watch([offset, scale, modelNormalizeParams], () => {
++watch([offset, scale, modelNormalizeParams, () => props.fullBody], () => {
+   setScaleAndPosition()
+ })
+ 
++/** The painted part of the model. A model's canvas often has wide empty margins, so its own size says little. */
++let bodyRect: { x: number, y: number, width: number, height: number } | undefined
++
++function measureBody(current: Live2DModel<PixiLive2DInternalModel>) {
++  const { coreModel, hitAreas } = current.internalModel
++  const hitAreaIndices = new Set(Object.values(hitAreas).map(area => area.index))
++  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
++  for (let index = 0; index < coreModel.getDrawableCount(); index++) {
++    if (hitAreaIndices.has(index) || !coreModel.getDrawableDynamicFlagIsVisible(index) || coreModel.getDrawableOpacity(index) <= 0)
++      continue
++    const bounds = current.internalModel.getDrawableBounds(index)
++    left = Math.min(left, bounds.x)
++    top = Math.min(top, bounds.y)
++    right = Math.max(right, bounds.x + bounds.width)
++    bottom = Math.max(bottom, bounds.y + bounds.height)
++  }
++  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : undefined
++}
++
++/** Puts the whole body on the stage with the feet near the bottom. The margin leaves room for her movements. */
++function fitWholeBody(current: Live2DModel<PixiLive2DInternalModel>) {
++  bodyRect ??= measureBody(current)
++  if (!bodyRect || !props.width || !props.height)
++    return false
++  const fit = Math.min(props.width * 0.94 / bodyRect.width, props.height * 0.96 / bodyRect.height)
++  current.scale.set(fit, fit)
++  // The model hangs on the middle of its canvas.
++  current.x = props.width / 2 - (bodyRect.x + bodyRect.width / 2 - initialModelWidth.value / 2) * fit
++  current.y = props.height * 0.99 - (bodyRect.y + bodyRect.height - initialModelHeight.value / 2) * fit
++  return true
++}
++
+ function setScaleAndPosition(animated = false) {
+   if (!model.value)
+     return
+ 
++  if (props.fullBody) {
++    resizeAnimation?.pause()
++    if (fitWholeBody(model.value))
++      return
++  }
++
+   const normalized = modelNormalizeParams.value
+ 
+   if (!animated) {
+@@ -389,6 +429,7 @@ async function performModelLoad() {
+ 
+     // --- Scene
+ 
++    bodyRect = undefined
+     model.value = live2DModel
+     // REVIEW: pixiApp and stage are guaranteed to be valid here due to the until(...) above.
+     pixiApp.value!.stage.addChild(model.value)
+diff --git a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue b/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
+index 1db0520..cfd9470 100644
+--- a/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
++++ b/packages/stage-ui/src/components/scenarios/chat/components/provider-setup-callout.vue
+@@ -1,51 +1,22 @@
+ <script setup lang="ts">
+-import { isCustomProvidersDisabled } from '@proj-airi/stage-shared'
+ import { Alert, Button } from '@proj-airi/ui'
+-import { storeToRefs } from 'pinia'
+-import { computed } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ 
+-import { useAuthStore } from '../../../../stores/auth'
+-
+ const emit = defineEmits<{
+   /** The host opens the provider settings. Each host has its own way to open them. */
+   configure: []
+-  /** The host starts sign-in. Each host has its own login flow. */
++  /** Hosts still listen to this. This app has no AIRI account, so nothing emits it. */
+   signIn: []
+ }>()
+ 
+ const { t } = useI18n()
+-const { isAuthenticated } = storeToRefs(useAuthStore())
+-
+-// Sign-in configures the official provider, so it is the shortest path to a ready chat.
+-const suggestSignIn = computed(() => !isAuthenticated.value)
+-const customProvidersEnabled = !isCustomProvidersDisabled()
+-
+-const title = computed(() => suggestSignIn.value
+-  ? t('stage.chat.provider-configuration.sign-in-title')
+-  : t('stage.chat.provider-configuration.title'))
+-const description = computed(() => {
+-  if (!suggestSignIn.value)
+-    return t('stage.chat.provider-configuration.description')
+-  return customProvidersEnabled
+-    ? t('stage.chat.provider-configuration.sign-in-description')
+-    : t('stage.chat.provider-configuration.sign-in-description-official-only')
+-})
+ </script>
+ 
+ <template>
+-  <Alert tone="warning" :title="title">
+-    {{ description }}
++  <Alert tone="warning" :title="t('stage.chat.provider-configuration.title')">
++    {{ t('stage.chat.provider-configuration.description') }}
+     <template #actions>
+-      <template v-if="suggestSignIn">
+-        <Button size="sm" color="amber" variant="primary" @click="emit('signIn')">
+-          {{ t('stage.chat.provider-configuration.sign-in-action') }}
+-        </Button>
+-        <Button v-if="customProvidersEnabled" size="sm" variant="secondary" @click="emit('configure')">
+-          {{ t('stage.chat.provider-configuration.action') }}
+-        </Button>
+-      </template>
+-      <Button v-else size="sm" color="amber" variant="primary" @click="emit('configure')">
++      <Button size="sm" color="amber" variant="primary" @click="emit('configure')">
+         {{ t('stage.chat.provider-configuration.action') }}
+       </Button>
+     </template>
+diff --git a/packages/stage-ui/src/components/scenes/Stage.vue b/packages/stage-ui/src/components/scenes/Stage.vue
+index 272ca82..26497af 100644
+--- a/packages/stage-ui/src/components/scenes/Stage.vue
++++ b/packages/stage-ui/src/components/scenes/Stage.vue
+@@ -67,6 +67,12 @@ const props = withDefaults(defineProps<{
+    * `false`, so the empty state does not appear twice.
+    */
+   noCharacterState?: boolean
++  /** Limits the frames per second of a Live2D character below the user's own setting. */
++  maxFps?: number
++  /** Draws the character without the shadow behind it, for a stage without a background. */
++  hideShadow?: boolean
++  /** Shows a Live2D character from head to feet, whatever the user's own view is. */
++  fullBody?: boolean
+ }>(), {
+   enableOrbitControls: true,
+   paused: false,
+@@ -608,9 +614,21 @@ chatHookCleanups.push(onBeforeSend(async (_message, context) => {
+     currentMotion.value = { group: EmotionThinkMotionName }
+ }))
+ 
++/** The model wrote nothing for this long after the end of a sentence. */
++const SPEECH_PAUSE_MS = 300
++let speechPause: ReturnType<typeof setTimeout> | undefined
++let spokenTail = ''
++
+ chatHookCleanups.push(onTokenLiteral(async (literal, context) => {
+-  if (holdsVoice(context) && !speechMuted.value)
+-    await voice.getSpeech(context)?.write(literal)
++  if (!holdsVoice(context) || speechMuted.value)
++    return
++  const speech = voice.getSpeech(context)
++  await speech?.write(literal)
++  // The last sentence waits for the text after it, which can take a while when the model uses a tool first.
++  clearTimeout(speechPause)
++  spokenTail = (spokenTail + literal).slice(-8)
++  if (/[.!?…。！？]["')\]”’]*\s*$/.test(spokenTail))
++    speechPause = setTimeout(() => speech?.flush(), SPEECH_PAUSE_MS)
+ }))
+ 
+ chatHookCleanups.push(onTokenSpecial(async (special, context) => {
+@@ -784,6 +802,9 @@ defineExpose({
+         :theme-colors-hue-dynamic="themeColorsHueDynamic"
+         :live2d-shadow-enabled="live2dShadowEnabled"
+         :live2d-max-fps="live2dMaxFps"
++        :max-fps="maxFps"
++        :hide-shadow="hideShadow"
++        :full-body="fullBody"
+         :live2d-render-scale="live2dRenderScale"
+         @error="handleStageRenderError"
+         @touch="avatarTouchAggregator.record"
+diff --git a/packages/stage-ui/src/composables/use-modules-list.ts b/packages/stage-ui/src/composables/use-modules-list.ts
+index b46a8ae..1354640 100644
+--- a/packages/stage-ui/src/composables/use-modules-list.ts
++++ b/packages/stage-ui/src/composables/use-modules-list.ts
+@@ -4,19 +4,9 @@ import { getBeatSyncState, isBeatSyncSupported, listenBeatSyncStateChange } from
+ import { computed, onMounted, onUnmounted, ref } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ 
+-import factorioIcon from '../assets/factorio-simple.png'
+-
+-import { useMcpStore } from '../stores/mcp'
+-import { useArtistryStore } from '../stores/modules/artistry'
+ import { useConsciousnessStore } from '../stores/modules/consciousness'
+-import { useDiscordStore } from '../stores/modules/discord'
+-import { useFactorioStore } from '../stores/modules/gaming-factorio'
+-import { useMinecraftStore } from '../stores/modules/gaming-minecraft'
+ import { useHearingStore } from '../stores/modules/hearing'
+-import { useHomeAssistantStore } from '../stores/modules/home-assistant'
+-import { usePhotonStore } from '../stores/modules/photon'
+ import { useSpeechStore } from '../stores/modules/speech'
+-import { useStickersStore } from '../stores/modules/stickers'
+ import { useVisionStore } from '../stores/modules/vision'
+ import { useWebSearchStore } from '../stores/modules/web-search'
+ import { useToolCardsStore } from '../stores/tool-cards'
+@@ -39,23 +29,13 @@ export function useModulesList() {
+   // Initialize stores
+   const consciousnessStore = useConsciousnessStore()
+   const speechStore = useSpeechStore()
+-  const stickersStore = useStickersStore()
+   const hearingStore = useHearingStore()
+   const visionStore = useVisionStore()
+-  const discordStore = useDiscordStore()
+-  const photonStore = usePhotonStore()
+   const webSearchStore = useWebSearchStore()
+-  const minecraftStore = useMinecraftStore()
+-  const factorioStore = useFactorioStore()
+-  const homeAssistantStore = useHomeAssistantStore()
+-  const artistryStore = useArtistryStore()
+-  const mcpStore = useMcpStore()
+   const toolCardsStore = useToolCardsStore()
+   const beatSyncState = ref<BeatSyncDetectorState>()
+   const beatSyncSupported = isBeatSyncSupported()
+ 
+-  minecraftStore.initialize()
+-
+   const modulesList = computed<Module[]>(() => [
+     {
+       id: 'consciousness',
+@@ -93,15 +73,6 @@ export function useModulesList() {
+       configured: visionStore.configured,
+       category: 'essential',
+     },
+-    {
+-      id: 'stickers',
+-      name: t('settings.pages.modules.stickers.title'),
+-      description: t('settings.pages.modules.stickers.description'),
+-      icon: 'i-solar:sticker-smile-circle-bold-duotone',
+-      to: '/settings/modules/stickers',
+-      configured: stickersStore.enabled,
+-      category: 'essential',
+-    },
+     {
+       id: 'web-search',
+       name: t('settings.pages.modules.web-search.title'),
+@@ -111,15 +82,6 @@ export function useModulesList() {
+       configured: webSearchStore.configured,
+       category: 'essential',
+     },
+-    {
+-      id: 'artistry',
+-      name: t('settings.pages.modules.artistry.title'),
+-      description: t('settings.pages.modules.artistry.description'),
+-      icon: 'i-solar:palette-bold-duotone',
+-      to: '/settings/modules/artistry',
+-      configured: artistryStore.configured,
+-      category: 'essential',
+-    },
+     {
+       id: 'memory-short-term',
+       name: t('settings.pages.modules.memory-short-term.title'),
+@@ -138,60 +100,6 @@ export function useModulesList() {
+       configured: toolCardsStore.enabled || toolCardsStore.replyCardsEnabled,
+       category: 'essential',
+     },
+-    {
+-      id: 'messaging-discord',
+-      name: t('settings.pages.modules.messaging-discord.title'),
+-      description: t('settings.pages.modules.messaging-discord.description'),
+-      icon: 'i-simple-icons:discord',
+-      to: '/settings/modules/messaging-discord',
+-      configured: discordStore.configured,
+-      category: 'messaging',
+-    },
+-    {
+-      id: 'messaging-photon',
+-      name: t('settings.pages.modules.messaging-photon.title'),
+-      description: t('settings.pages.modules.messaging-photon.description'),
+-      icon: 'i-simple-icons:imessage',
+-      to: '/settings/modules/messaging-photon',
+-      configured: photonStore.configured,
+-      category: 'messaging',
+-    },
+-    {
+-      id: 'gaming-minecraft',
+-      name: t('settings.pages.modules.gaming-minecraft.title'),
+-      description: t('settings.pages.modules.gaming-minecraft.description'),
+-      iconColor: 'i-vscode-icons:file-type-minecraft',
+-      to: '/settings/modules/gaming-minecraft',
+-      configured: minecraftStore.configured,
+-      category: 'gaming',
+-    },
+-    {
+-      id: 'gaming-factorio',
+-      name: t('settings.pages.modules.gaming-factorio.title'),
+-      description: t('settings.pages.modules.gaming-factorio.description'),
+-      iconImage: factorioIcon,
+-      to: '/settings/modules/gaming-factorio',
+-      configured: factorioStore.configured,
+-      category: 'gaming',
+-    },
+-    {
+-      id: 'home-assistant',
+-      name: t('settings.pages.modules.home-assistant.title'),
+-      description: t('settings.pages.modules.home-assistant.description'),
+-      icon: 'i-solar:home-smile-bold-duotone',
+-      to: '/settings/modules/home-assistant',
+-      configured: homeAssistantStore.configured,
+-      category: 'essential',
+-    },
+-    {
+-      id: 'mcp-server',
+-      name: t('settings.pages.modules.mcp-server.title'),
+-      description: t('settings.pages.modules.mcp-server.description'),
+-      icon: 'i-solar:server-bold-duotone',
+-      to: '/settings/modules/mcp',
+-      configured: mcpStore.connected,
+-      category: 'essential',
+-    },
+     ...(beatSyncSupported
+       ? [{
+           id: 'beat-sync',
+diff --git a/packages/stage-ui/src/libs/speech/device-speech.ts b/packages/stage-ui/src/libs/speech/device-speech.ts
+index ed52706..0e48db9 100644
+--- a/packages/stage-ui/src/libs/speech/device-speech.ts
++++ b/packages/stage-ui/src/libs/speech/device-speech.ts
+@@ -2,12 +2,22 @@
+ export type DeviceSpeech = (text: string, language: string | undefined, signal: AbortSignal) => Promise<Blob>
+ 
+ let deviceSpeech: DeviceSpeech | undefined
++let prefersDevice = () => false
+ 
+-/** The host app offers its own voice, for example the text-to-speech engine of Android. */
+-export function registerDeviceSpeech(speech: DeviceSpeech) {
++/**
++ * The host app offers its own voice, for example the text-to-speech engine of Android.
++ *
++ * `preferred` tells whether the owner wants this voice instead of the online one, because it answers sooner.
++ */
++export function registerDeviceSpeech(speech: DeviceSpeech, preferred?: () => boolean) {
+   deviceSpeech = speech
++  prefersDevice = preferred ?? (() => false)
+ }
+ 
+ export function getDeviceSpeech() {
+   return deviceSpeech
+ }
++
++export function prefersDeviceSpeech() {
++  return deviceSpeech !== undefined && prefersDevice()
++}
+diff --git a/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts b/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts
+index ad64dca..c32daef 100644
+--- a/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts
++++ b/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts
+@@ -1,15 +1,27 @@
+ import type { SpeechAudio } from '@proj-airi/core-agent'
++import type { PcmBlock } from '@proj-airi/pipelines-audio'
+ import type { SpeechProvider } from '@proj-airi/provider-inference'
+ import type { SpeechModelOptions } from '@xsai/audio'
+ 
+ import { errorMessageFrom } from '@moeru/std'
+-import { generateSpeech } from '@xsai/audio'
++import { decodePcm16 } from '@proj-airi/audio/encoding'
++import { streamSpeech } from '@xsai/audio'
+ import { toast } from 'vue-sonner'
+ 
+-import { getDeviceSpeech } from './device-speech'
++import { getDeviceSpeech, prefersDeviceSpeech } from './device-speech'
+ 
+ /** The longest text of one request. Longer replies are split at sentence ends. */
+ const PART_CHARACTERS = 1500
++/** A part of a reply waits this long for the rest of a short reply. */
++const HOLD_MS = 350
++/** The next part goes out this long before she has said the parts before it. */
++const NEXT_PART_LEAD_MS = 4000
++/** About how long she needs for one character. */
++const CHARACTER_MS = 60
++/** The voice of the device starts to help when Gemini sent no audio after this time. */
++const ONLINE_WAIT_MS = 3000
++const SAMPLE_RATE = 24000
++const HEAD_SECONDS = 0.25
+ const GEMINI_SPEECH_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']
+ 
+ /** When each model can be asked again. Gemini counts the quota of each model apart. */
+@@ -25,6 +37,14 @@ export interface GeminiReplySpeechOptions {
+   providerOptions?: SpeechModelOptions['providerOptions']
+ }
+ 
++function modelsOf(options: GeminiReplySpeechOptions) {
++  return [options.model, ...GEMINI_SPEECH_MODELS.filter(model => model !== options.model)]
++}
++
++function isBlocked(model: string) {
++  return (blockedUntil.get(model) ?? 0) > Date.now()
++}
++
+ /** Splits a reply into as few parts as possible, each at most `limit` characters long. */
+ export function splitReply(reply: string, limit = PART_CHARACTERS): string[] {
+   const parts: string[] = []
+@@ -62,20 +82,21 @@ function notify(message: string) {
+   toast.info(message)
+ }
+ 
+-async function synthesizePart(part: string, signal: AbortSignal, options: GeminiReplySpeechOptions): Promise<Blob> {
+-  let failure: unknown
+-  const models = [options.model, ...GEMINI_SPEECH_MODELS.filter(model => model !== options.model)]
+-  for (const model of models) {
+-    if ((blockedUntil.get(model) ?? 0) > Date.now())
++/** The audio of Gemini, as soon as it starts to arrive. */
++async function speakOnline(part: string, signal: AbortSignal, options: GeminiReplySpeechOptions): Promise<ReadableStream<PcmBlock>> {
++  let failure: unknown = new Error('RESOURCE_EXHAUSTED')
++  for (const model of modelsOf(options)) {
++    if (isBlocked(model))
+       continue
+     try {
+       const client = await options.provider
+-      return await generateSpeech(client.speech(model, options.extraOptions), {
++      const response = await streamSpeech(client.speech(model, options.extraOptions), {
+         input: part,
+         voice: options.voice,
+-        providerOptions: options.providerOptions,
++        providerOptions: { ...options.providerOptions, speech: { ...options.providerOptions?.speech, outputFormat: 'pcm' } },
+         signal,
+       })
++      return await steady(decodePcm16(response.body!, { sampleRate: SAMPLE_RATE }))
+     }
+     catch (error) {
+       signal.throwIfAborted()
+@@ -87,34 +108,137 @@ async function synthesizePart(part: string, signal: AbortSignal, options: Gemini
+       blockedUntil.set(model, Date.now() + wait)
+     }
+   }
++  throw failure
++}
++
++/**
++ * Waits for a little audio, so a slow connection does not break up the first word. A connection that fails later ends
++ * this part early and keeps the parts after it.
++ */
++async function steady(blocks: ReadableStream<PcmBlock>): Promise<ReadableStream<PcmBlock>> {
++  const reader = blocks.getReader()
++  const head: PcmBlock[] = []
++  for (let frames = 0; frames < SAMPLE_RATE * HEAD_SECONDS;) {
++    const { value, done } = await reader.read()
++    if (done)
++      break
++    head.push(value)
++    frames += value.channels[0]!.length
++  }
++  return new ReadableStream<PcmBlock>({
++    async pull(controller) {
++      const block = head.shift() ?? await reader.read().then(({ value }) => value, (error) => {
++        console.warn('Gemini voice ended early:', errorMessageFrom(error))
++        return undefined
++      })
++      if (block)
++        controller.enqueue(block)
++      else
++        controller.close()
++    },
++    cancel: reason => reader.cancel(reason),
++  })
++}
++
++async function synthesizePart(part: string, signal: AbortSignal, options: GeminiReplySpeechOptions): Promise<SpeechAudio['audio']> {
++  const deviceSpeech = getDeviceSpeech()
++  if (deviceSpeech && prefersDeviceSpeech()) {
++    try {
++      return await deviceSpeech(part, options.language, signal)
++    }
++    catch (error) {
++      signal.throwIfAborted()
++      notify(`Your phone's voice did not work, so AIRI uses the Gemini voice: ${errorMessageFrom(error)}`)
++    }
++  }
+ 
+-  const reason = failure === undefined || quotaWait(failure) !== undefined
++  let failure: unknown
++  const reason = () => quotaWait(failure) !== undefined
+     ? 'Gemini\'s free voice limit is used up for now.'
+     : `Gemini voice failed: ${(errorMessageFrom(failure) ?? 'unknown error').slice(0, 160)}.`
+-  const deviceSpeech = getDeviceSpeech()
++  const own = new AbortController()
++  const online = speakOnline(part, AbortSignal.any([signal, own.signal]), options)
++  const inTime = online.catch((error) => {
++    failure = error
++    return undefined
++  })
++
+   if (!deviceSpeech) {
+-    notify(reason)
+-    throw failure ?? new Error(reason)
++    const audio = await inTime
++    if (audio)
++      return audio
++    signal.throwIfAborted()
++    notify(reason())
++    throw failure
+   }
+ 
+-  try {
+-    const audio = await deviceSpeech(part, options.language, signal)
+-    notify(`${reason} AIRI is using your phone's voice instead.`)
++  const audio = await Promise.race([inTime, new Promise<undefined>(resolve => setTimeout(resolve, ONLINE_WAIT_MS))])
++  if (audio)
+     return audio
++  signal.throwIfAborted()
++  try {
++    // Gemini failed or is slow. The voice that is there first speaks.
++    const first = await Promise.any([online, deviceSpeech(part, options.language, signal)])
++    if (first instanceof Blob) {
++      own.abort('The voice of the phone was there first')
++      if (failure !== undefined)
++        notify(`${reason()} AIRI is using your phone's voice instead.`)
++    }
++    return first
+   }
+   catch (error) {
+     signal.throwIfAborted()
+-    notify(`${reason} Your phone's voice did not work either: ${errorMessageFrom(error)}`)
+-    throw error
++    const cause = error instanceof AggregateError ? error.errors[1] : error
++    notify(`${reason()} Your phone's voice did not work either: ${errorMessageFrom(cause)}`)
++    throw failure
+   }
+ }
+ 
+ /**
+- * Speaks a whole reply with Gemini, with one request for each {@link PART_CHARACTERS}.
++ * Cuts a reply into parts while the model still writes it.
+  *
+- * Gemini's free tier allows about ten speech requests per model and day, so the usual sentence-by-sentence synthesis
+- * would use up a day in two replies. When Gemini cannot speak, the voice of the device reads the reply.
++ * Gemini's free tier allows about ten speech requests per model and day, so a part takes all the text that arrives
++ * within a moment, and a short reply stays one request. While she still speaks, the next part has time to grow. The
++ * voice of the device has no limit, so it gets each sentence at once.
+  */
++async function* partsOf(reader: ReadableStreamDefaultReader<string>, options: GeminiReplySpeechOptions): AsyncGenerator<string> {
++  let text = ''
++  let speaksUntil = 0
++  let next = reader.read()
++  while (true) {
++    let timer: ReturnType<typeof setTimeout> | undefined
++    let result = await next
++    if (!result.done) {
++      const needsNoRequest = prefersDeviceSpeech() || (getDeviceSpeech() !== undefined && modelsOf(options).every(isBlocked))
++      const until = needsNoRequest ? 0 : Math.max(Date.now() + HOLD_MS, speaksUntil - NEXT_PART_LEAD_MS)
++      const late = new Promise<undefined>((resolve) => {
++        timer = setTimeout(resolve, until - Date.now(), undefined)
++      })
++      text += result.value
++      next = reader.read()
++      while (true) {
++        const more = await Promise.race([next, late])
++        if (!more)
++          break
++        result = more
++        if (more.done)
++          break
++        text += more.value
++        next = reader.read()
++      }
++      clearTimeout(timer)
++    }
++    for (const part of splitReply(text)) {
++      speaksUntil = Math.max(Date.now(), speaksUntil) + part.length * CHARACTER_MS
++      yield part
++    }
++    text = ''
++    if (result.done)
++      return
++  }
++}
++
++/** Speaks a reply with Gemini, or with the voice of the device when Gemini cannot speak, is slow, or is not wanted. */
+ export function geminiReplySpeech(text: ReadableStream<string>, signal: AbortSignal, options: GeminiReplySpeechOptions): ReadableStream<SpeechAudio> {
+   const reader = text.getReader()
+   const cancel = () => void reader.cancel(signal.reason).catch(() => {})
+@@ -123,14 +247,7 @@ export function geminiReplySpeech(text: ReadableStream<string>, signal: AbortSig
+     async start(controller) {
+       signal.addEventListener('abort', cancel, { once: true })
+       try {
+-        let reply = ''
+-        while (true) {
+-          const { value, done } = await reader.read()
+-          if (done)
+-            break
+-          reply += value
+-        }
+-        for (const part of splitReply(reply)) {
++        for await (const part of partsOf(reader, options)) {
+           signal.throwIfAborted()
+           controller.enqueue({ audio: await synthesizePart(part, signal, options), text: part })
+         }
+@@ -141,7 +258,6 @@ export function geminiReplySpeech(text: ReadableStream<string>, signal: AbortSig
+       }
+       finally {
+         signal.removeEventListener('abort', cancel)
+-        reader.releaseLock()
+       }
+     },
+     cancel,
+diff --git a/packages/stage-ui/src/stores/ai/chat-llm/tool-resolver.ts b/packages/stage-ui/src/stores/ai/chat-llm/tool-resolver.ts
+index 9fab62b..437e116 100644
+--- a/packages/stage-ui/src/stores/ai/chat-llm/tool-resolver.ts
++++ b/packages/stage-ui/src/stores/ai/chat-llm/tool-resolver.ts
+@@ -1,17 +1,13 @@
+ import type { StreamOptions } from '@proj-airi/core-agent'
+-import type { WebSocketEvents } from '@proj-airi/server-sdk'
+ import type { ExecutableTool, Tool } from '@xsai/text'
+ 
+ import type { ToolAttributionContext } from '../../../types/chat'
+ import type { DescribeToolImage } from './tool-images'
+ 
+-import { createSparkCommandTool } from '@proj-airi/core-agent/agents/spark-command'
+ import { uniqBy } from 'es-toolkit'
+ 
+-import { createWebSearchTools, debug, mcp } from '../../../tools'
+-import { useModsServerChannelStore } from '../../mods/api/channel-server'
++import { createWebSearchTools, mcp } from '../../../tools'
+ import { useWebSearchStore } from '../../modules/web-search'
+-import { withCallSummary } from './tool-call-summary'
+ import { withDescribedImages } from './tool-images'
+ import { useLlmToolsStore } from './tools'
+ 
+@@ -33,14 +29,13 @@ export interface ResolveLlmToolsOptions {
+   /**
+    * Debug tools exposed to the LLM.
+    *
+-   * @default debug()
++   * @default none
+    */
+   debugTools?: ToolSource
+   /**
+-   * Spark command tools. Supplying this also avoids creating the mods server
+-   * channel store.
++   * Spark command tools. They command other AIRI apps, which a phone does not have.
+    *
+-   * @default createSparkCommandTool(...)
++   * @default none
+    */
+   sparkCommandTools?: ToolSource
+   /**
+@@ -110,30 +105,6 @@ async function resolveActiveTools(activeTools?: Tool[]): Promise<Tool[]> {
+   return useLlmToolsStore().activeTools
+ }
+ 
+-async function resolveSparkCommandTools(sparkCommandTools?: ToolSource): Promise<Tool[]> {
+-  if (sparkCommandTools != null)
+-    return resolveToolSource(sparkCommandTools)
+-
+-  const modsServerChannelStore = useModsServerChannelStore()
+-  const sendSparkCommand = (command: WebSocketEvents['spark:command']) => {
+-    // TODO(@nekomeowww): instruct the LLM what a destination is. It hallucinates them, so drop
+-    // the value and broadcast.
+-    //
+-    // NOTICE:
+-    // An explicit empty `destinations` array reaches no peer since a5d45bdd7 (#1635). Delete the
+-    // field to broadcast. Emptying it dropped every spark:command for five months.
+-    // Removal: route on real names from `registry:modules:sync`.
+-    delete command.destinations
+-
+-    modsServerChannelStore.send({
+-      type: 'spark:command',
+-      data: command,
+-    })
+-  }
+-
+-  return createSparkCommandTool({ sendSparkCommand })
+-}
+-
+ async function resolveWebSearchTools(webSearchTools?: ToolSource): Promise<Tool[]> {
+   if (webSearchTools != null)
+     return resolveToolSource(webSearchTools)
+@@ -182,7 +153,7 @@ function withToolAttribution(tool: Tool, attribution?: ToolAttributionContext):
+  * pass preserves the existing stable order while letting later runtime
+  * registrations win when names collide with built-in or custom tools.
+  *
+- * Every tool asks the model for a summary of each call. See {@link withCallSummary}.
++ * The tools do not ask for a summary of each call here. It added 1 KB to each tool in each request.
+  */
+ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Promise<ExecutableTool[]> {
+   const activeTools = await resolveActiveTools(options.activeTools)
+@@ -194,8 +165,8 @@ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Pro
+     customTools,
+   ] = await Promise.all([
+     resolveToolSource(options.builtInTools ?? mcp),
+-    resolveToolSource(options.debugTools ?? debug),
+-    resolveSparkCommandTools(options.sparkCommandTools),
++    resolveToolSource(options.debugTools ?? []),
++    resolveToolSource(options.sparkCommandTools ?? []),
+     resolveWebSearchTools(options.webSearchTools),
+     resolveCustomTools(options.customTools),
+   ])
+@@ -210,7 +181,7 @@ export async function resolveLlmTools(options: ResolveLlmToolsOptions = {}): Pro
+       ...activeTools,
+     ].toReversed(),
+     tool => toolNameFrom(tool) ?? tool,
+-  ).toReversed().map(tool => withToolAttribution(tool, options.attribution)).map(withCallSummary)
++  ).toReversed().map(tool => withToolAttribution(tool, options.attribution))
+ 
+   const describeImage = options.describeImage
+   return (describeImage ? tools.map(tool => withDescribedImages(tool as ExecutableTool, describeImage)) : tools) as ExecutableTool[]
+diff --git a/packages/stage-ui/src/stores/chat.ts b/packages/stage-ui/src/stores/chat.ts
+index 579bff6..3ffb874 100644
+--- a/packages/stage-ui/src/stores/chat.ts
++++ b/packages/stage-ui/src/stores/chat.ts
+@@ -58,14 +58,12 @@ import { createTimerTools, LIST_TIMERS_TOOL_NAME, listTimersContent } from '../t
+ import { composeDrawCardPrompt, createDrawCardTool, DRAW_CARD_TOOL_NAME, drawCardContent } from '../tools/draw-card'
+ import { askedQuestionOf, createJudgeRecipeTool, decisionCopy } from '../tools/judge-recipe'
+ import { projectMcpCatalogHistory } from '../tools/mcp-catalog-projection'
+-import { composeMemoryPrompt, createMemoryApprovalTools, createMemoryTools } from '../tools/memory'
+-import { composeRecipeProposalPrompt, createProposeRecipeTool, dropUnheldProposals, releaseProposals } from '../tools/propose-recipe'
++import { composeMemoryPrompt, createMemoryTools } from '../tools/memory'
++import { dropUnheldProposals, releaseProposals } from '../tools/propose-recipe'
+ import { recipeManualOf } from '../tools/recipe-reference'
+ import { createRecipeTools } from '../tools/recipe-tools'
+-import { createSearchIconsTool } from '../tools/search-icons'
+ import { createShowPartTool, SHOW_PART_TOOL_NAME, showPartContent } from '../tools/show-part'
+ import { createUseRecipeTool } from '../tools/use-recipe'
+-import { createWakeWordTool } from '../tools/wake-words'
+ import { useAccountSyncStore } from './account-sync'
+ import { useLLM } from './ai/chat-llm/llm'
+ import { resolveLlmTools } from './ai/chat-llm/tool-resolver'
+@@ -103,7 +101,6 @@ import { useRecipesStore } from './recipes'
+ import { executeToolCallRerun } from './tool-call-rerun'
+ import { useToolCardsStore } from './tool-cards'
+ import { useTrashStore } from './trash'
+-import { useWakeWordsStore } from './wake-words'
+ 
+ interface ForkOptions {
+   fromSessionId?: string
+@@ -359,15 +356,13 @@ export const useChatStore = defineStore('chat', () => {
+   function sessionSystemPrompt(sessionId: string, scoped = false) {
+     const persona = personaOf(sessionId)
+     const identity = composeSystemPrompt(cardStore.getSystemPrompt(persona))
+-      + (!scoped && memory.enabled ? composeMemoryPrompt(memory.indexFor(persona), { approvals: asksApprovals(sessionId), recipes: isOwnerSession(sessionId) }) : '')
++      + (!scoped && memory.enabled ? composeMemoryPrompt(memory.indexFor(persona), { approvals: false, recipes: false }) : '')
+       + (!scoped && drawsCards(sessionId) ? composeDrawCardPrompt(toolCards.replyCardFrequency, { askQuestions: asksQuestions(sessionId) }) : '')
+       + (!scoped && asksQuestions(sessionId) ? composeAskQuestionsPrompt() : '')
+-      + (!scoped && isOwnerSession(sessionId) && !isTaskSession(sessionId) ? composeRecipeProposalPrompt() : '')
+     const recipeId = chatSession.sessionMetas[sessionId]?.recipeId
+     const recipe = recipeId ? recipes.recipes.find(entry => entry.id === recipeId) : undefined
+     return recipe ? identity + composeRecipeSpacePrompt(recipe) : identity
+   }
+-  const wakeWords = useWakeWordsStore()
+   const stickersStore = useStickersStore()
+   const contextObservability = useContextObservabilityStore()
+   const { activeSessionId } = storeToRefs(chatSession)
+@@ -623,14 +618,6 @@ export const useChatStore = defineStore('chat', () => {
+     return toolCards.askQuestionsEnabled && isOwnerSession(sessionId) && !isTaskSession(sessionId)
+   }
+ 
+-  /**
+-   * Whether a run can ask the owner to allow a change, such as sharing a memory: the owner's own chat. Only the owner
+-   * answers, so a background task asks none. The approval card is part of the chat, so the card settings do not hide it.
+-   */
+-  function asksApprovals(sessionId: string) {
+-    return isOwnerSession(sessionId) && !isTaskSession(sessionId)
+-  }
+-
+   /** Whether a turn answers the owner: not a background task, and not a reply to a stored notice. */
+   function isOwnerTurn(sessionId: string, sessionMessages: ChatHistoryItem[]) {
+     const lastUserMessage = sessionMessages.findLast(message => message.role === 'user')
+@@ -966,32 +953,10 @@ export const useChatStore = defineStore('chat', () => {
+     const ownerOnly = isOwnerSession(sessionId)
+     return async () => [
+       ...await sourceTools(),
+-      // A change that the run cannot make alone waits on a card for the owner. The card is part of the chat, so the card
+-      // settings do not turn it off.
+-      ...(ownerOnly && memory.enabled
+-        ? await createMemoryApprovalTools({ read: id => memory.read(id, persona), nameOf: owner => cardStore.cards.get(owner)?.name || owner, makeGeneral: id => memory.makeGeneral({ id }), changeGeneral: changes => memory.changeGeneral(changes) })
+-        : []),
+-      // Every proposal waits for the owner's approval.
+-      ...(ownerOnly
+-        ? await createProposeRecipeTool({
+-            turnId,
+-            recipes: () => recipes.recipes,
+-            propose: recipe => recipes.propose(recipe, 'model'),
+-            proposeChange: (targetId, fields) => recipes.proposeChange(targetId, fields),
+-            approve: (id, shown) => recipes.accept(id, shown),
+-            discard: id => recipes.discard(id),
+-            // Settings and the store announce each approval and removal by the id of the proposal.
+-            watchProposal: (id, settled) => recipes.onDecided((decidedId, approved) => {
+-              if (decidedId === id)
+-                settled(approved)
+-            }),
+-          })
+-        : []),
++      // This app leaves out the tools that propose recipes and edit shared memories. Their descriptions were 40 KB of
++      // each request, and a phone task makes one request for each tap.
+       // Cards show in the owner's own chat only. A scene, such as a Discord channel, gets text.
+       ...(drawsCards(sessionId) ? await createDrawCardTool(toolCards.replyCardFrequency) : []),
+-      // A reply card and a recipe card name their icons from a search, so the model never guesses an icon name. Both
+-      // draw in the owner's own conversation, so the search comes with it.
+-      ...(ownerOnly ? await createSearchIconsTool() : []),
+       ...(asksQuestions(sessionId) ? await createAskQuestionsTool() : []),
+       // The cards of the usable recipes draw the parts that their steps show, and the model sends events to the cards
+       // that are already in the chat, in the owner's own chat.
+@@ -2241,7 +2206,6 @@ export const useChatStore = defineStore('chat', () => {
+         const card = () => cardOfTurn(payload.sessionId, payload.messageId)
+         return [
+           ...llmToolsStore.getToolsByNames(...references.map(tool => tool.name)),
+-          ...scoped ? [] : [await createWakeWordTool({ characterId, setWords: wakeWords.setWords })],
+           ...(recipeScope
+             ? await createUseRecipeTool({
+                 startable: recipeScope.startable,
+diff --git a/packages/stage-ui/src/stores/display-models.ts b/packages/stage-ui/src/stores/display-models.ts
+index 685f4b2..009593d 100644
+--- a/packages/stage-ui/src/stores/display-models.ts
++++ b/packages/stage-ui/src/stores/display-models.ts
+@@ -29,12 +29,7 @@ export type DisplayModel
+     | DisplayModelURL
+ 
+ const presetLive2dProUrl = new URL('../assets/live2d/models/hiyori_pro_zh.zip', import.meta.url).href
+-const presetLive2dFreeUrl = new URL('../assets/live2d/models/hiyori_free_zh.zip', import.meta.url).href
+ const presetLive2dPreview = new URL('../assets/live2d/models/hiyori/preview.png', import.meta.url).href
+-const presetVrmAvatarAUrl = new URL('../assets/vrm/models/AvatarSample-A/AvatarSample_A.vrm', import.meta.url).href
+-const presetVrmAvatarAPreview = new URL('../assets/vrm/models/AvatarSample-A/preview.png', import.meta.url).href
+-const presetVrmAvatarBUrl = new URL('../assets/vrm/models/AvatarSample-B/AvatarSample_B.vrm', import.meta.url).href
+-const presetVrmAvatarBPreview = new URL('../assets/vrm/models/AvatarSample-B/preview.png', import.meta.url).href
+ 
+ export interface DisplayModelFile {
+   id: string
+@@ -66,9 +61,6 @@ const syncableFormats: string[] = [DisplayModelFormat.Live2dZip, DisplayModelFor
+ 
+ const displayModelsPresets: DisplayModel[] = [
+   { id: 'preset-live2d-1', format: DisplayModelFormat.Live2dZip, type: 'url', url: presetLive2dProUrl, name: 'Hiyori (Pro)', previewImage: presetLive2dPreview, importedAt: 1733113886840 },
+-  { id: 'preset-live2d-2', format: DisplayModelFormat.Live2dZip, type: 'url', url: presetLive2dFreeUrl, name: 'Hiyori (Free)', previewImage: presetLive2dPreview, importedAt: 1733113886840 },
+-  { id: 'preset-vrm-1', format: DisplayModelFormat.VRM, type: 'url', url: presetVrmAvatarAUrl, name: 'AvatarSample_A', previewImage: presetVrmAvatarAPreview, importedAt: 1733113886840 },
+-  { id: 'preset-vrm-2', format: DisplayModelFormat.VRM, type: 'url', url: presetVrmAvatarBUrl, name: 'AvatarSample_B', previewImage: presetVrmAvatarBPreview, importedAt: 1733113886840 },
+ ]
+ 
+ export const useDisplayModelsStore = defineStore('display-models', () => {
+diff --git a/packages/stage-ui/src/stores/mods/api/channel-server.ts b/packages/stage-ui/src/stores/mods/api/channel-server.ts
+index f221695..b32ff02 100644
+--- a/packages/stage-ui/src/stores/mods/api/channel-server.ts
++++ b/packages/stage-ui/src/stores/mods/api/channel-server.ts
+@@ -118,6 +118,10 @@ export const useModsServerChannelStore = defineStore('mods:channels:proj-airi:se
+       token: options?.token ?? (websocketAuthToken.value || undefined),
+       url: websocketUrl.value || defaultWebSocketUrl,
+     }
++    // No AIRI desktop server runs on a phone, so without an address of one there is nothing to connect to. The promise
++    // stays open, as it does while a server does not answer. The client would try again forever and use the battery.
++    if (requestedConnection.url === 'ws://localhost:6121/ws' && !connected.value)
++      return new Promise<void>(() => {})
+     const isSameConnection = connectionIdentity?.url === requestedConnection.url
+       && connectionIdentity.token === requestedConnection.token
+ 
+diff --git a/packages/stage-ui/src/stores/modules/airi-card.ts b/packages/stage-ui/src/stores/modules/airi-card.ts
+index a13e644..24c41d0 100644
+--- a/packages/stage-ui/src/stores/modules/airi-card.ts
++++ b/packages/stage-ui/src/stores/modules/airi-card.ts
+@@ -188,7 +188,7 @@ function resolveSystemPrompt(
+     card.description,
+     card.personality,
+     card.scenario,
+-    card.extensions.airi.modules.artistry?.widgetInstruction,
++    // The picture widgets of the artistry module are not in this app, so its instruction stays out.
+     formatLive2DActPrompt(expressions, motions),
+   ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+ 
+diff --git a/packages/stage-ui/src/stores/modules/speech.ts b/packages/stage-ui/src/stores/modules/speech.ts
+index 6b56e3e..56ff908 100644
+--- a/packages/stage-ui/src/stores/modules/speech.ts
++++ b/packages/stage-ui/src/stores/modules/speech.ts
+@@ -793,7 +793,7 @@ export const useSpeechStore = defineStore('speech', () => {
+       throw new Error('Speech requires a model and voice')
+     const provider = providersStore.getProviderInstance<SpeechProvider>(providerId)
+     if (providerId === 'google-gemini-audio-speech') {
+-      // Gemini's free tier allows few speech requests, so a reply is one request and not one per sentence.
++      // Gemini's free tier allows few speech requests, so a reply is one or two requests and not one per sentence.
+       const { extraOptions, providerOptions } = toSpeechRequestOptions(config)
+       return { ...output, language, stream: async (text, signal) => geminiReplySpeech(text, AbortSignal.any([signal, synthesisSignal]), {
+         provider,
+diff --git a/packages/stage-ui/src/stores/settings/stage-model.ts b/packages/stage-ui/src/stores/settings/stage-model.ts
+index 91a3786..3e58924 100644
+--- a/packages/stage-ui/src/stores/settings/stage-model.ts
++++ b/packages/stage-ui/src/stores/settings/stage-model.ts
+@@ -178,6 +178,13 @@ export const useSettingsStageModel = defineStore('settings-stage-model', () => {
+     if (requestId !== stageModelUpdateSequence)
+       return
+ 
++    // The phone app shows only Live2D characters. The built-in one stands in for a 3D character or a removed preset,
++    // so the stage and the home screen are never empty. The selection of the user stays.
++    if (model ? model.format !== DisplayModelFormat.Live2dZip : selectedModelId.startsWith('preset-'))
++      model = await displayModelsStore.getDisplayModel('preset-live2d-1')
++    if (requestId !== stageModelUpdateSequence)
++      return
++
+     if (!model) {
+       stageModelLoadPending = true
+       replaceStageModelUrl(undefined)
+diff --git a/packages/stage-ui/src/stores/tool-cards.ts b/packages/stage-ui/src/stores/tool-cards.ts
+index 3d7ed9e..33181b6 100644
+--- a/packages/stage-ui/src/stores/tool-cards.ts
++++ b/packages/stage-ui/src/stores/tool-cards.ts
+@@ -384,15 +384,17 @@ export type ToolCardView
+  */
+ export const useToolCardsStore = defineStore('tool-cards', () => {
+   const state = useToolCardsStateStore()
++  // Off by default in this app: each card is one more AI request, and a phone task has many tool calls.
+   // Off, the chat makes no cards and shows every call as it is. The saved cards stay for when it is on again.
+-  const enabled = useProfileSetting<boolean>('tool-cards.enabled', true)
++  const enabled = useProfileSetting<boolean>('tool-cards.enabled', false)
+   // Off, the chat model gets no card tool in the owner's chat, so it answers in text. Cards in old replies still show.
+-  const replyCardsEnabled = useProfileSetting<boolean>('tool-cards.reply-cards', true)
++  const replyCardsEnabled = useProfileSetting<boolean>('tool-cards.reply-cards', false)
+   // How readily the chat model draws a card while reply cards are on. It changes when the prompt tells the model to draw one.
+   const replyCardFrequency = useProfileSetting<ReplyCardFrequency>('tool-cards.reply-card-frequency', 'medium')
++  // Off by default in this app, because the answers to pick do not show over the home screen.
+   // Off, the chat model gets no tool that asks the owner with answers to pick, so it asks in text. It does not follow
+   // the cards: a question is not a card.
+-  const askQuestionsEnabled = useProfileSetting<boolean>('tool-cards.ask-questions', true)
++  const askQuestionsEnabled = useProfileSetting<boolean>('tool-cards.ask-questions', false)
+ 
+   const cardsByKey = computed(() => new Map(state.cards.map(card => [card.key, card])))
+   /** The saved cards, newest first. */
+diff --git a/packages/stage-ui/src/stores/voice.ts b/packages/stage-ui/src/stores/voice.ts
+index 1932bc4..119839d 100644
+--- a/packages/stage-ui/src/stores/voice.ts
++++ b/packages/stage-ui/src/stores/voice.ts
+@@ -53,7 +53,7 @@ const VOICE_REPHRASE_TIMEOUT_MS = 10_000
+  * - `graceMs`: with the end judge, the silence limit grows by this much, so a speaker can stop to think.
+  *   The judge ends a finished message at the pause, so only an unfinished or unjudged message waits for the grace.
+  */
+-const VOICE_END_SILENCE = { pauseMs: 1200, graceMs: 3000 } as const
++const VOICE_END_SILENCE = { pauseMs: 700, graceMs: 3000 } as const
+ 
+ /** Application wiring owns presentation and durable chat adapters. The controller owns voice lifecycles. */
+ export const useVoiceStore = defineStore('voice', () => {
+@@ -622,6 +622,8 @@ export const useVoiceStore = defineStore('voice', () => {
+     const plugin = createVoiceActivityPlugin({
+       // The input tracer records the same threshold, so the trace draws the score that begins speech.
+       threshold: DEFAULT_SPEECH_THRESHOLD,
++      // A short word such as "yes" or "stop" counts too. Noise gives an empty transcript, which sends nothing.
++      minSpeechMs: 150,
+       detect: async (window, signal) => {
+         const probability = await model.score(window, signal)
+         inputTracer.window(window.channels, probability)
