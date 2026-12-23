@@ -482,18 +482,31 @@ index c8f3040..0000000
 -    }
 -}
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-index 8a21d20..b7a97de 100644
+index 8a21d20..9d8a65c 100644
 --- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-@@ -3,6 +3,7 @@ package ai.moeru.airi_pocket
+@@ -1,15 +1,20 @@
+ package ai.moeru.airi_pocket
+ 
++import android.Manifest
++import android.content.pm.PackageManager
  import android.graphics.Color
  import android.net.Uri
  import android.net.http.SslError
 +import android.os.Bundle
  import android.os.SystemClock
  import android.view.ViewGroup
++import android.webkit.PermissionRequest
  import android.webkit.RenderProcessGoneDetail
-@@ -28,16 +29,40 @@ class MainActivity : BridgeActivity() {
+ import android.webkit.SslErrorHandler
+ import android.webkit.WebView
+ import com.getcapacitor.Bridge
+ import com.getcapacitor.BridgeActivity
++import com.getcapacitor.BridgeWebChromeClient
+ import com.getcapacitor.BridgeWebViewClient
+ import com.getcapacitor.Logger
+ import com.getcapacitor.WebViewListener
+@@ -28,20 +33,45 @@ class MainActivity : BridgeActivity() {
  
          // Kept outside the activity, which is created again after the renderer is lost.
          private var lastRendererLossAt = 0L
@@ -534,7 +547,12 @@ index 8a21d20..b7a97de 100644
          super.load()
  
          val bridge = bridge ?: return
-@@ -56,19 +81,54 @@ class MainActivity : BridgeActivity() {
+         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
++        bridge.webView.webChromeClient = MicrophoneAccess(bridge)
+         bridge.addWebViewListener(RendererRecovery())
+         bridge.webView.addJavascriptInterface(CrashNotes(applicationContext), "AiriCrashNotes")
+         CrashReport.show(this)
+@@ -56,19 +86,54 @@ class MainActivity : BridgeActivity() {
  
      override fun onResume() {
          super.onResume()
@@ -589,7 +607,32 @@ index 8a21d20..b7a97de 100644
      internal fun evaluateJavascriptForTesting(script: String, callback: (String?) -> Unit) {
          bridge?.webView?.let { webView ->
              webView.post {
-@@ -117,14 +177,17 @@ class MainActivity : BridgeActivity() {
+@@ -101,6 +166,24 @@ class MainActivity : BridgeActivity() {
+         }
+     }
+ 
++    /**
++     * Gives the page the microphone at once when the owner already allowed it.
++     *
++     * Capacitor asks through the activity, and that answer arrives only when the app is in front. On the home screen
++     * the page would wait for it forever, and she could not hear.
++     */
++    private inner class MicrophoneAccess(private val bridge: Bridge) : BridgeWebChromeClient(bridge) {
++        override fun onPermissionRequest(request: PermissionRequest) {
++            val onlyMicrophone = request.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
++            val ownPage = request.origin?.host == Uri.parse(bridge.localUrl.orEmpty()).host
++            if (onlyMicrophone && ownPage && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
++                request.grant(request.resources)
++            } else {
++                super.onPermissionRequest(request)
++            }
++        }
++    }
++
+     // Without this, Android closes the whole app when the WebView renderer crashes or is killed to free memory.
+     private inner class RendererRecovery : WebViewListener() {
+         override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+@@ -117,14 +200,17 @@ class MainActivity : BridgeActivity() {
              val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
              lastRendererLossAt = now
              // A screen that fails again at once would restart forever, so Android closes the app then.

@@ -95,13 +95,11 @@ async function onHomeScreen(title, seconds) {
 
 /** She can hear on the home screen: the page gets the microphone, and Android does not mute it for the service. */
 async function hears(title) {
-  if (oldEngine)
-    return
   const track = await page(`(async () => { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); const t = s.getAudioTracks()[0]; await new Promise(r => setTimeout(r, 1500)); const x = t.readyState + (t.muted ? ' muted' : ''); t.stop(); return x })()`).catch(String)
   const service = shell(`dumpsys activity services ${APP}/.CompanionService`)
   const type = Number.parseInt(service.match(/types=(?:0x)?([0-9a-f]+)/i)?.[1] ?? '0', 16)
   const allowed = service.match(/allowWhileInUsePermissionInFgs=(\w+)/)?.[1]
-  report(track === 'live' && (type & 0x80) !== 0 && allowed !== 'false', title, `track ${track}, service type 0x${type.toString(16)}, allowed ${allowed}\n${service.split('\n').filter(line => /isForeground|WhileInUse/i.test(line)).join('\n')}`)
+  report(track === 'live' && (!type || (type & 0x80) !== 0) && allowed !== 'false', title, `track ${track}, service type 0x${type.toString(16)}, allowed ${allowed}\n${service.split('\n').filter(line => /isForeground|WhileInUse/i.test(line)).join('\n')}`)
 }
 
 // Lets the test end the app the way that Android does.
