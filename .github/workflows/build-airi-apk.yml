@@ -2,7 +2,9 @@ name: Build AIRI APK
 
 on:
   workflow_dispatch:
-  push:
+  # The signing key is in the Actions cache of arena/fd26184c-pelo-3, and only builds of that branch and of pull
+  # requests into it can read it. An APK with another key does not install over the app and its data.
+  pull_request:
     branches:
       - arena/fd26184c-pelo-3
     paths:
@@ -82,7 +84,13 @@ jobs:
 
       - name: Build the debug APK
         working-directory: airi-src/apps/stage-pocket/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee gradle.log || {
+            errors=$(grep -E '^e: |error:|What went wrong|^> |Caused by' gradle.log | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Android build::${errors:-See the log}"
+            exit 1
+          }
 
       - name: Check the APK
         run: |
@@ -99,6 +107,10 @@ jobs:
             exit 1
           fi
           echo "::notice::APK signing certificate SHA-256 $cert"
+          if [ "$cert" != "$(cat airi/SIGNING_CERTIFICATE)" ]; then
+            echo "::warning::This APK has a new signing key. It does not install over an earlier AIRI."
+          fi
+          echo "::notice::APK size $(stat -c %s "$apk") bytes. Largest files: $(unzip -lv "$apk" | awk '$3 > 1000000 {print $3, $NF}' | sort -rn | head -15 | tr '\n' ';')"
           mv "$apk" AIRI-P40-debug.apk
 
       - uses: actions/upload-artifact@v4
@@ -106,3 +118,74 @@ jobs:
           name: AIRI-P40-debug-apk
           path: AIRI-P40-debug.apk
           if-no-files-found: error
+
+  # Runs the APK on an emulator with the Android version of the P40, and on a newer one.
+  check:
+    name: Check on Android ${{ matrix.api }}
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 33, 34]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: AIRI-P40-debug-apk
+
+      - name: Let the emulator use the hardware
+        run: |
+          sudo apt-get install -y imagemagick >/dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: node airi/check-on-android.mjs AIRI-P40-debug.apk
+
+      # Readable through the API, where the log and the artifacts are not.
+      - name: Publish the pictures and the report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          NAME: Pictures from Android ${{ matrix.api }}
+        run: |
+          for size in 230 200 170 140; do
+            montage -label '%t' $(ls -tr *.png) -tile 5x -geometry ${size}x+4+4 -quality 40 pictures.jpg
+            [ "$(stat -c %s pictures.jpg)" -lt 48000 ] && break
+          done
+          publish() {
+            jq -n --arg name "$1" --arg sha "$SHA" --rawfile text "$2" \
+              '{name: $name, head_sha: $sha, status: "completed", conclusion: "neutral", output: {title: $name, summary: "", text: $text[0:65000]}}' |
+              gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
+          }
+          base64 -w0 pictures.jpg > pictures.txt
+          publish "$NAME" pictures.txt
+          publish "$NAME (report)" report.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-android-${{ matrix.api }}
+          path: |
+            *.png
+            logcat.txt
+            report.txt
