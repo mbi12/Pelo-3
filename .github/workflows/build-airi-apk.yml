@@ -168,8 +168,8 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           NAME: Pictures from Android ${{ matrix.api }}
         run: |
-          for quality in 60 45 30 20; do
-            montage -label '%t' $(ls -tr *.png) -tile 5x -geometry 230x+4+4 -quality $quality pictures.jpg
+          for size in 230 200 170 140; do
+            montage -label '%t' $(ls -tr *.png) -tile 5x -geometry ${size}x+4+4 -quality 40 pictures.jpg
             [ "$(stat -c %s pictures.jpg)" -lt 48000 ] && break
           done
           publish() {

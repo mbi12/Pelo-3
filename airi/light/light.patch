@@ -482,7 +482,7 @@ index c8f3040..0000000
 -    }
 -}
 diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
-index 8a21d20..c8b1708 100644
+index 8a21d20..b7a97de 100644
 --- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 +++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
 @@ -3,6 +3,7 @@ package ai.moeru.airi_pocket
@@ -534,11 +534,13 @@ index 8a21d20..c8b1708 100644
          super.load()
  
          val bridge = bridge ?: return
-@@ -56,19 +81,52 @@ class MainActivity : BridgeActivity() {
+@@ -56,19 +81,54 @@ class MainActivity : BridgeActivity() {
  
      override fun onResume() {
          super.onResume()
 +        if (startBehind) {
++            // Android gives the microphone to a service only when it starts while the app is in front, so also now.
++            CompanionService.sync(this)
 +            moveTaskToBack(true)
 +            return
 +        }
@@ -587,7 +589,7 @@ index 8a21d20..c8b1708 100644
      internal fun evaluateJavascriptForTesting(script: String, callback: (String?) -> Unit) {
          bridge?.webView?.let { webView ->
              webView.post {
-@@ -117,14 +175,17 @@ class MainActivity : BridgeActivity() {
+@@ -117,14 +177,17 @@ class MainActivity : BridgeActivity() {
              val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
              lastRendererLossAt = now
              // A screen that fails again at once would restart forever, so Android closes the app then.
