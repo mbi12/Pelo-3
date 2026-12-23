@@ -115,9 +115,12 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        startupCrash = readLaunchFailure(application as DroidApp)
+        val app = application as DroidApp
+        // Before this process writes its own marker: a leftover one (or a crash log) means the previous launch died.
+        startupCrash = readLaunchFailure(app)
+        app.ensureLaunchMarker()
+        enableEdgeToEdge()
         if (savedInstanceState == null) request = parse(intent)
         testEnroll(intent)
         setContent {
@@ -198,7 +201,8 @@ private fun readLaunchFailure(app: DroidApp): String? {
     val crashText = runCatching { crash.takeIf { it.isFile }?.readText()?.also { crash.delete() } }.getOrNull()
     return when {
         crashText != null -> crashText
-        marker.isFile -> "Droid died before its first screen (last launch started ${runCatching { marker.readText() }.getOrNull()}).\n\n" +
+        // Only a marker that pre-existed this process: one this process just wrote is not a failure.
+        app.launchMarkerPreExisted -> "Droid died before its first screen (last launch started ${runCatching { marker.readText() }.getOrNull()}).\n\n" +
             "No Java crash was recorded, so this points to a native crash, or a hang before the UI. " +
             "Please report this, with the build you installed."
         else -> null

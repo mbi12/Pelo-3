@@ -61,14 +61,27 @@ class DroidApp : Application() {
         }
     }
 
+    /** Whether a launch marker was already there when this process started: the previous launch died before its first frame. */
+    internal var launchMarkerPreExisted = false
+
     /**
      * Earliest possible point: a marker in filesDir, cleared only once the first frame has drawn (see Root). If the
      * process dies before that — a native crash, a hang, a constructor failure — the marker is still there on the
-     * next launch, so the app can say it died before opening even when no Java crash was recorded.
+     * next launch, so the app can say it died before opening even when no Java crash was recorded. A marker this
+     * process just wrote is not a failure: only one that pre-existed counts.
      */
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        runCatching { java.io.File(base.filesDir, LAUNCH_MARKER).writeText("${java.util.Date()}") }
+        runCatching {
+            val marker = java.io.File(base.filesDir, LAUNCH_MARKER)
+            launchMarkerPreExisted = marker.isFile
+            if (!launchMarkerPreExisted) marker.writeText("${java.util.Date()}")
+        }
+    }
+
+    /** Writes the launch marker if attachBaseContext did not (its write is best-effort). */
+    internal fun ensureLaunchMarker() {
+        runCatching { val m = java.io.File(filesDir, LAUNCH_MARKER); if (!m.isFile) m.writeText("${java.util.Date()}") }
     }
 
     override fun onCreate() {
