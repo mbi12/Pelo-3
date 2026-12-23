@@ -1,5 +1,6 @@
 // Installs the APK on the connected Android and checks that AIRI stays on the home screen, also after the app is
-// killed and after its page freezes. Results are GitHub annotations, because they are readable without the log.
+// killed, after its page freezes and after a restart. The result is one GitHub annotation, because GitHub keeps only a
+// few. The details are in report.txt and in the pictures.
 //
 // usage: node check-on-android.mjs <apk>
 import { execFileSync } from 'node:child_process'
@@ -11,21 +12,20 @@ const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer
 const shell = command => { try { return adb('shell', command).trim() } catch (error) { return `failed: ${String(error.stderr || error.message).slice(0, 200)}` } }
 const clean = text => String(text).replaceAll('%', '%25').replaceAll('\r', '').replaceAll('\n', '%0A')
 let failed = false
+const summary = []
+const details = []
 
 function report(ok, title, text) {
   failed ||= !ok
-  console.log(`::${ok ? 'notice' : 'error'} title=${ok ? 'OK' : 'FAILED'} - ${title}::${clean(text || title)}`)
+  const line = `${ok ? 'OK' : 'FAILED'} - ${title}`
+  summary.push(line)
+  details.push(`${line}\n${text || ''}`)
+  console.log(line)
 }
 
 function photo(name) {
   const png = execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 28 })
   writeFileSync(`${name}.png`, png)
-  // Small enough for an annotation, so the picture is also readable without the artifact.
-  try {
-    const small = execFileSync('convert', [`${name}.png`, '-resize', '216x', '-quality', '40', 'jpg:-'])
-    console.log(`::notice title=Photo ${name}::${small.toString('base64')}`)
-  }
-  catch {}
 }
 
 const pid = () => shell(`pidof ${APP}`)
@@ -119,15 +119,18 @@ await onHomeScreen('she moves to the home screen', 60)
 
 // Phone control, through the same plugin that the tools use.
 const phone = expression => page(`(async () => { const P = Capacitor.Plugins.PhoneControl; return JSON.stringify(await (async () => { ${expression} })()) })()`, 40).catch(String)
-const start = Date.now()
-const settings = await phone(`const a = Date.now(); await P.openSettings({ page: 'main' }); const b = Date.now(); const s = await P.readScreen({ settle: true }); return { openMs: b - a, readMs: Date.now() - b, ...s }`)
-report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', `${Date.now() - start} ms ${settings.slice(0, 1200)}`)
+const opening = await phone(`const a = Date.now(); await P.openSettings({ page: 'main' }); return { openMs: Date.now() - a }`)
+const settings = await phone(`const a = Date.now(); const s = await P.readScreen({ settle: true }); return { readMs: Date.now() - a, ...s }`)
+report(/"elements":\[\{/.test(settings), 'she opens an app and reads the screen', `${opening}\n${settings.slice(0, 1200)}`)
 const tapped = await phone(`const s = await P.readScreen({ settle: true }); const e = s.elements.find(x => x.kind === 'button' && /network|internet/i.test(x.label)); await P.tap({ index: e.index, long: false }); const n = await P.readScreen({ settle: true }); return { tapped: e, now: n.elements.map(x => x.label).slice(0, 12) }`)
 report(/"now":\[/.test(tapped), 'she taps a button', tapped.slice(0, 1200))
 photo('settings')
 report(!!herWindow(), 'she stays over other apps', front())
+const alone = frame()
 const asked = phone(`return await P.confirm({ text: 'Send the message?' })`)
-await sleep(4)
+// The bubble with the question is wider than she is.
+await until(() => frame()[2] - frame()[0] > alone[2] - alone[0], 30)
+await sleep(1)
 photo('question')
 const [left, , right, bottom] = frame()
 const dp = Number(shell('wm density').match(/\d+/)[0]) / 160
@@ -168,9 +171,13 @@ await sleep(15)
 shell('input keyevent 82; wm dismiss-keyguard; input keyevent HOME')
 await onHomeScreen('she comes back after the phone restarts', 180)
 
-writeFileSync('logcat.txt', log)
-const crashes = log.split('\n').filter(line => /FATAL EXCEPTION|AndroidRuntime.*(?:Exception|Error|at ai\.moeru)|ANR in ai\.moeru/.test(line))
+const logAfterRestart = adb('logcat', '-d')
+writeFileSync('logcat.txt', `${log}\n--- after the restart ---\n${logAfterRestart}`)
+const lines = `${log}\n${logAfterRestart}`.split('\n')
+const crashes = lines.filter(line => /FATAL EXCEPTION|AndroidRuntime.*(?:Exception|Error|at ai\.moeru)|ANR in ai\.moeru/.test(line))
 report(!crashes.length, 'no crash in the app', crashes.slice(0, 40).join('\n'))
-const notes = log.split('\n').filter(line => /AiriCompanion|Capacitor\/Console.*(?:rror)/.test(line))
-console.log(`::notice title=Notes::${clean(notes.slice(0, 25).join('\n').slice(0, 5000) || 'none')}`)
+
+const about = text => text.split('\n').filter(line => /AiriCompanion|Capacitor\/Console.*rror|ActivityManager.*ai\.moeru|ActivityTaskManager.*ai\.moeru/.test(line)).map(line => line.slice(0, 300))
+writeFileSync('report.txt', [...details, '--- log ---', ...about(log).slice(0, 80), '--- log after the restart ---', shell(`appops get ${APP} SYSTEM_ALERT_WINDOW`), ...about(logAfterRestart).slice(0, 60)].join('\n'))
+console.log(`::${failed ? 'error' : 'notice'} title=AIRI on Android, WebView ${engine}::${clean(summary.join('\n'))}`)
 process.exit(failed ? 1 : 0)

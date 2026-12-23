@@ -192,7 +192,10 @@ class AiriAccessibilityService : AccessibilityService() {
                     Rect().also(window::getBoundsInScreen).height() > height / 3
                 else -> false
             }
-        }.mapNotNull { it.root }.filter { it.packageName != packageName }
+        }
+            // Asking for the content of AIRI's own window makes the WebView describe the whole page, which is slow.
+            .filter { it.title?.toString() != CompanionService.WINDOW_TITLE }
+            .mapNotNull { it.root }.filter { it.packageName != packageName }
         return roots.ifEmpty { listOfNotNull(rootInActiveWindow?.takeIf { it.packageName != packageName }) }
     }
 
@@ -211,6 +214,8 @@ class AiriAccessibilityService : AccessibilityService() {
         }
         val labelled = insideLabelled || (interactive && label.isNotEmpty())
         for (index in 0 until node.childCount) {
+            // Each question to a busy app can take seconds, so the time also counts between children.
+            if (SystemClock.uptimeMillis() > readUntil) return
             node.getChild(index)?.let { collect(it, out, limit, depth + 1, labelled) }
         }
     }
@@ -238,6 +243,7 @@ class AiriAccessibilityService : AccessibilityService() {
         fun visit(current: AccessibilityNodeInfo, depth: Int) {
             if (depth > 8 || parts.size >= 6 || SystemClock.uptimeMillis() > readUntil) return
             for (index in 0 until current.childCount) {
+                if (SystemClock.uptimeMillis() > readUntil) return
                 val child = current.getChild(index) ?: continue
                 ownLabel(child).takeIf { it.isNotEmpty() }?.let(parts::add)
                 visit(child, depth + 1)
@@ -248,6 +254,7 @@ class AiriAccessibilityService : AccessibilityService() {
     }
 
     private fun largestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        readUntil = SystemClock.uptimeMillis() + MAX_READING_MS
         var best: AccessibilityNodeInfo? = null
         var bestArea = 0L
         fun visit(node: AccessibilityNodeInfo, depth: Int) {
@@ -260,7 +267,10 @@ class AiriAccessibilityService : AccessibilityService() {
                     bestArea = area
                 }
             }
-            for (index in 0 until node.childCount) node.getChild(index)?.let { visit(it, depth + 1) }
+            for (index in 0 until node.childCount) {
+                if (SystemClock.uptimeMillis() > readUntil) return
+                node.getChild(index)?.let { visit(it, depth + 1) }
+            }
         }
         visit(root, 0)
         return best

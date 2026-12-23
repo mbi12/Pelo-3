@@ -51,6 +51,7 @@ class CompanionService : Service() {
         private const val TAG = "AiriCompanion"
         private const val PREFS = "companion"
         private const val CHANNEL = "companion"
+        internal const val WINDOW_TITLE = "AIRI"
         private const val HIDE = "ai.moeru.airi_pocket.HIDE_COMPANION"
         // The number of starts in ten minutes after which she waits for a tap, so a broken character cannot loop.
         private const val MAX_RELAUNCHES = 3
@@ -71,6 +72,7 @@ class CompanionService : Service() {
         fun sync(context: Context) {
             val intent = Intent(context, CompanionService::class.java)
             if (!isEnabled(context) || !Settings.canDrawOverlays(context)) {
+                Log.i(TAG, "The companion stays off: enabled ${isEnabled(context)}, over other apps ${Settings.canDrawOverlays(context)}")
                 context.stopService(intent)
                 return
             }
@@ -344,7 +346,7 @@ class CompanionService : Service() {
         ).apply {
             // From the bottom, so she keeps her place while the bubble above her grows.
             gravity = Gravity.BOTTOM or Gravity.START
-            title = "AIRI"
+            title = WINDOW_TITLE
             x = prefs.getInt("x", dp(8))
             y = prefs.getInt("y", dp(90))
         }
@@ -356,6 +358,8 @@ class CompanionService : Service() {
         stage = FrameLayout(this)
         doll = AnimatedChibiView(this)
         slot = FrameLayout(this)
+        // The page is only a picture here. Describing it for AIRI's own accessibility service would slow her down.
+        slot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         stage.addView(doll, FrameLayout.LayoutParams(dp(110), dp(127), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(slot, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         stage.addView(touchLayer(), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -43,8 +44,16 @@ class PhoneControlPlugin : Plugin() {
     @PluginMethod
     fun readScreen(call: PluginCall) = run(call) {
         val service = control()
-        if (call.getBoolean("settle", true) == true) service.settle()
-        service.readScreen()
+        val settle = call.getBoolean("settle", true) == true
+        if (settle) service.settle()
+        var screen = service.readScreen()
+        // An app that is still opening shows nothing yet.
+        val giveUpAt = SystemClock.uptimeMillis() + 5000
+        while (settle && !screen.getBoolean("locked") && screen.getJSONArray("elements").length() == 0 && SystemClock.uptimeMillis() < giveUpAt) {
+            SystemClock.sleep(500)
+            screen = service.readScreen()
+        }
+        screen
     }
 
     @PluginMethod

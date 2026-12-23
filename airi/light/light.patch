@@ -623,6 +623,47 @@ index c471e91..ccf3a97 100644
    server: serverURL
      ? {
          url: serverURL,
+diff --git a/apps/stage-pocket/public/webview-compat.js b/apps/stage-pocket/public/webview-compat.js
+index 8f49aeb..58ed77c 100644
+--- a/apps/stage-pocket/public/webview-compat.js
++++ b/apps/stage-pocket/public/webview-compat.js
+@@ -5,7 +5,7 @@
+ //   sending a message: "Promise.withResolvers is not a function"
+ //   the Gemini "Ping API" test: "e is not async iterable"
+ //
+-// The app itself does not start below Chromium 110, so nothing older is shimmed.
++// The app starts from Chromium 103 with these shims, so nothing older is shimmed.
+ // The shims reach the page only, not its Web Workers.
+ //
+ // index.html loads this as a classic script, so it runs before every ES module.
+@@ -18,6 +18,27 @@
+       Object.defineProperty(target, name, { configurable: true, writable: true, value })
+   }
+ 
++  // Chromium 110. The app does not start without toSorted.
++  install(Array.prototype, 'toSorted', function (compare) {
++    return Array.from(this).sort(compare)
++  })
++  install(Array.prototype, 'toReversed', function () {
++    return Array.from(this).reverse()
++  })
++  install(Array.prototype, 'toSpliced', function (...change) {
++    const copy = Array.from(this)
++    copy.splice(...change)
++    return copy
++  })
++  install(Array.prototype, 'with', function (index, value) {
++    const copy = Array.from(this)
++    const place = index < 0 ? copy.length + index : index
++    if (place < 0 || place >= copy.length)
++      throw new RangeError('Invalid index')
++    copy[place] = value
++    return copy
++  })
++
+   // Chromium 116
+   install(AbortSignal, 'any', (signals) => {
+     const controller = new AbortController()
 diff --git a/apps/stage-pocket/src/App.vue b/apps/stage-pocket/src/App.vue
 index 6d077b5..0a495aa 100644
 --- a/apps/stage-pocket/src/App.vue

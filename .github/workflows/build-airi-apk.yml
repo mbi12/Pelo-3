@@ -125,6 +125,9 @@ jobs:
     needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -157,6 +160,27 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: node airi/check-on-android.mjs AIRI-P40-debug.apk
 
+      # Readable through the API, where the log and the artifacts are not.
+      - name: Publish the pictures and the report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          NAME: Pictures from Android ${{ matrix.api }}
+        run: |
+          for quality in 60 45 30 20; do
+            montage -label '%t' $(ls -tr *.png) -tile 5x -geometry 230x+4+4 -quality $quality pictures.jpg
+            [ "$(stat -c %s pictures.jpg)" -lt 48000 ] && break
+          done
+          publish() {
+            jq -n --arg name "$1" --arg sha "$SHA" --rawfile text "$2" \
+              '{name: $name, head_sha: $sha, status: "completed", conclusion: "neutral", output: {title: $name, summary: "", text: $text[0:65000]}}' |
+              gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
+          }
+          base64 -w0 pictures.jpg > pictures.txt
+          publish "$NAME" pictures.txt
+          publish "$NAME (report)" report.txt
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -164,3 +188,4 @@ jobs:
           path: |
             *.png
             logcat.txt
+            report.txt
