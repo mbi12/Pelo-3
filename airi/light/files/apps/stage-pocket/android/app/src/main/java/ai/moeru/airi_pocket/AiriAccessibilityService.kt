@@ -161,14 +161,14 @@ class AiriAccessibilityService : AccessibilityService() {
     }
 
     fun scroll(direction: String, index: Int): String? {
+        val vertical = direction == "down" || direction == "up"
         val list = if (index >= 0) {
             (current(index) ?: return staleElement(index)).node
         } else {
-            readableRoots().firstNotNullOfOrNull(::largestScrollable)
+            readableRoots().firstNotNullOfOrNull { largestScrollable(it, vertical) }
         }
         val forward = direction == "down" || direction == "right"
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val vertical = direction == "down" || direction == "up"
         if (vertical && list != null && list.isScrollable && list.performAction(action)) return null
 
         val area = Rect()
@@ -274,7 +274,9 @@ class AiriAccessibilityService : AccessibilityService() {
         return parts.distinct().joinToString(", ").take(MAX_LABEL)
     }
 
-    private fun largestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun largestScrollable(root: AccessibilityNodeInfo, vertical: Boolean): AccessibilityNodeInfo? {
+        // A low strip, such as the date on a home screen, accepts a scroll down and only turns its own pages.
+        val lowest = if (vertical) resources.displayMetrics.heightPixels / 5 else 0
         readUntil = SystemClock.uptimeMillis() + MAX_READING_MS
         var best: AccessibilityNodeInfo? = null
         var bestArea = 0L
@@ -283,7 +285,7 @@ class AiriAccessibilityService : AccessibilityService() {
             if (node.isScrollable) {
                 val bounds = Rect().also(node::getBoundsInScreen)
                 val area = bounds.width().toLong() * bounds.height()
-                if (area > bestArea) {
+                if (area > bestArea && bounds.height() >= lowest) {
                     best = node
                     bestArea = area
                 }

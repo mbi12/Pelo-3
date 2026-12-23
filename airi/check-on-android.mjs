@@ -199,7 +199,7 @@ const place = String(frame())
 const swiped = await phone(`const l = async () => (await P.readScreen({ settle: true })).elements.map(x => x.label).join('|'); const a = await l(); await P.scroll({ direction: 'down' }); await new Promise(r => setTimeout(r, 1500)); return { before: a, after: await l() }`)
 photo('swipe-through-her')
 const labels = (() => { try { return JSON.parse(swiped) } catch { return {} } })()
-report(String(frame()) === place && !!labels.after && labels.before !== labels.after, 'her own touches go through her', `${place} -> ${frame()}\n${swiped.slice(0, 1200)}`)
+report(String(frame()) === place && !!labels.after && labels.before !== labels.after, 'her own touches go through her', `${place} -> ${frame()}\n${swiped.slice(0, 1200)}\n${shell('logcat -d | grep -iE "untrusted|obscur" | tail -5')}`)
 shell('input keyevent HOME')
 await sleep(2)
 

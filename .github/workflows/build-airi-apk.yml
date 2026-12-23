@@ -168,17 +168,22 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           NAME: Pictures from Android ${{ matrix.api }}
         run: |
-          for size in 230 200 170 140; do
-            montage -label '%t' $(ls -tr *.png) -tile 5x -geometry ${size}x+4+4 -quality 40 pictures.jpg
-            [ "$(stat -c %s pictures.jpg)" -lt 48000 ] && break
-          done
           publish() {
             jq -n --arg name "$1" --arg sha "$SHA" --rawfile text "$2" \
               '{name: $name, head_sha: $sha, status: "completed", conclusion: "neutral", output: {title: $name, summary: "", text: $text[0:65000]}}' |
               gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id
           }
-          base64 -w0 pictures.jpg > pictures.txt
-          publish "$NAME" pictures.txt
+          # Two halves, because one text holds only 65,000 characters.
+          mapfile -t pictures < <(ls -tr *.png)
+          half=$(( (${#pictures[@]} + 1) / 2 ))
+          for part in 0 1; do
+            for size in 230 200 170 140; do
+              montage -label '%t' "${pictures[@]:part * half:half}" -tile 5x -geometry ${size}x+4+4 -quality 40 pictures.jpg
+              [ "$(stat -c %s pictures.jpg)" -lt 48000 ] && break
+            done
+            base64 -w0 pictures.jpg > pictures.txt
+            publish "$NAME, part $((part + 1))" pictures.txt
+          done
           publish "$NAME (report)" report.txt
 
       - uses: actions/upload-artifact@v4

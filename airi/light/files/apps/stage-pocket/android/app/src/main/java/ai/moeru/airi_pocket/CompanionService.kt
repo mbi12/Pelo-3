@@ -462,6 +462,11 @@ class CompanionService : Service() {
         sizeBar = slider("Her size", { showSize(MIN_HEIGHT + it) }) {
             prefs.edit().putInt("height", tall).putInt("x", fromLeft).putInt("y", fromBottom).apply()
             resize()
+            val place = controls.layoutParams as? WindowManager.LayoutParams
+            if (place != null && place.gravity != controlsSide()) {
+                place.gravity = controlsSide()
+                runCatching { windows.updateViewLayout(controls, place) }
+            }
         }
         opacityBar = slider("Her opacity", { figure.alpha = (MIN_OPACITY + it) / 100f }) {
             prefs.edit().putInt("opacity", MIN_OPACITY + opacityBar.progress).apply()
@@ -592,13 +597,17 @@ class CompanionService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             title = CONTROLS_TITLE
-            // On the free end of the screen, so she stays in view while she changes.
-            val low = fromBottom + stage.layoutParams.height / 2 < resources.displayMetrics.heightPixels / 2
-            gravity = (if (low) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-            y = dp(24)
+            gravity = controlsSide()
+            y = dp(12)
         }
         runCatching { windows.addView(controls, place) }.onFailure { Log.w(TAG, "Her controls could not open", it) }
         main.postDelayed(hideControls, CONTROLS_MS)
+    }
+
+    // Above her while there is room. Otherwise at the bottom, where it can cover her legs but never her face.
+    private fun controlsSide(): Int {
+        val above = resources.displayMetrics.heightPixels - fromBottom - stage.layoutParams.height
+        return (if (above > dp(180)) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
     }
 
     private fun opacity() = prefs.getInt("opacity", 100).coerceIn(MIN_OPACITY, 100)
