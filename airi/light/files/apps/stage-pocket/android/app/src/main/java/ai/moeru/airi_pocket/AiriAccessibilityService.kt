@@ -169,7 +169,7 @@ class AiriAccessibilityService : AccessibilityService() {
         }
         val forward = direction == "down" || direction == "right"
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (vertical && list != null && list.isScrollable && list.performAction(action)) return null
+        if (vertical && list != null && scrollsVertically(list, action) && list.performAction(action)) return null
 
         val area = Rect()
         if (list != null) list.getBoundsInScreen(area)
@@ -272,6 +272,17 @@ class AiriAccessibilityService : AccessibilityService() {
         }
         visit(node, 0)
         return parts.distinct().joinToString(", ").take(MAX_LABEL)
+    }
+
+    // The pages of a home screen lie side by side. They accept a plain scroll and then do nothing that is up or down.
+    private fun scrollsVertically(node: AccessibilityNodeInfo, action: Int): Boolean {
+        val actions = node.actionList
+        val sideways = mutableListOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT)
+        if (Build.VERSION.SDK_INT >= 29) {
+            sideways += AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT
+            sideways += AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT
+        }
+        return node.isScrollable && actions.any { it.id == action } && actions.none(sideways::contains)
     }
 
     private fun largestScrollable(root: AccessibilityNodeInfo, vertical: Boolean): AccessibilityNodeInfo? {

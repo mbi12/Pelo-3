@@ -65,10 +65,17 @@ index b7f37b1..cb6b9c4 100644
 -- Android may restrict starting services while the app is backgrounded; launch the overlay from AIRI while the app is open.
 -- The companion is a Canvas-drawn chibi animation, not a full Live2D avatar renderer.
 diff --git a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
-index 3d10850..9c2727e 100644
+index 3d10850..9b90359 100644
 --- a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
 +++ b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
-@@ -38,15 +38,47 @@
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8" ?>
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
++<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
+     <application
+         android:allowBackup="true"
+         android:icon="@mipmap/ic_launcher"
+@@ -38,15 +38,57 @@
              android:grantUriPermissions="true">
              <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
          </provider>
@@ -115,10 +122,20 @@ index 3d10850..9c2727e 100644
 +                <action android:name="android.service.notification.NotificationListenerService" />
 +            </intent-filter>
 +        </service>
++        <!-- This loads an emoji font from Google Play services. Android then also ends AIRI when Play services restart. -->
++        <provider
++            android:name="androidx.startup.InitializationProvider"
++            android:authorities="${applicationId}.androidx-startup"
++            android:exported="false"
++            tools:node="merge">
++            <meta-data
++                android:name="androidx.emoji2.text.EmojiCompatInitializer"
++                tools:node="remove" />
++        </provider>
      </application>
  
      <!-- Android 11 and newer hide the text-to-speech engines of the phone without this. -->
-@@ -54,6 +86,11 @@
+@@ -54,6 +96,11 @@
          <intent>
              <action android:name="android.intent.action.TTS_SERVICE" />
          </intent>
@@ -130,7 +147,7 @@ index 3d10850..9c2727e 100644
      </queries>
  
      <!-- Permissions -->
-@@ -62,6 +99,16 @@
+@@ -62,6 +109,16 @@
      <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
