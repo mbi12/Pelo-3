@@ -1,0 +1,2209 @@
+diff --git a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
+index 5cd3392..3d10850 100644
+--- a/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
++++ b/apps/stage-pocket/android/app/src/main/AndroidManifest.xml
+@@ -41,13 +41,27 @@
+         <service
+             android:name=".FloatingCompanionService"
+             android:exported="false"
+-            android:stopWithTask="false" />
++            android:stopWithTask="false"
++            android:foregroundServiceType="specialUse">
++            <property
++                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="Floating companion that the user shows over other apps" />
++        </service>
+     </application>
+ 
++    <!-- Android 11 and newer hide the text-to-speech engines of the phone without this. -->
++    <queries>
++        <intent>
++            <action android:name="android.intent.action.TTS_SERVICE" />
++        </intent>
++    </queries>
++
+     <!-- Permissions -->
+ 
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+ </manifest>
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt
+new file mode 100644
+index 0000000..bcf01db
+--- /dev/null
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/CrashReport.kt
+@@ -0,0 +1,121 @@
++package ai.moeru.airi_pocket
++
++import android.app.Activity
++import android.app.AlertDialog
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.os.Build
++import android.util.Log
++import android.webkit.JavascriptInterface
++import android.webkit.WebView
++import java.io.File
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/** Keeps the reason why AIRI last stopped working, and shows it at the next start. */
++object CrashReport {
++    private const val FILE = "last-problem.txt"
++    // Exists while AIRI is on screen. Android removes the app without running any of its code when native code
++    // crashes or memory runs out, so this file is still there at the next start.
++    private const val ON_SCREEN = "on-screen"
++    // The last events of the web app, see modules/crash-notes.ts. In a file, so they outlive the app's process.
++    private const val NOTES = "recent-events.txt"
++    private const val NOTE_LIMIT = 30
++    // Written when the screen engine failed twice in a row, see takeCrashLoop.
++    private const val CRASH_LOOP = "crash-loop"
++    private var installed = false
++    private val notes = ArrayDeque<String>()
++    // The notes of the run before this one.
++    private var earlierNotes = ""
++
++    fun install(context: Context) {
++        if (installed) return
++        installed = true
++        val app = context.applicationContext
++        earlierNotes = runCatching { File(app.filesDir, NOTES).readText() }.getOrDefault("")
++        val next = Thread.getDefaultUncaughtExceptionHandler()
++        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
++            record(app, "AIRI crashed:\n${Log.getStackTraceString(error)}")
++            next?.uncaughtException(thread, error)
++        }
++    }
++
++    @Synchronized
++    fun note(context: Context, text: String) {
++        while (notes.size >= NOTE_LIMIT) notes.removeFirst()
++        notes.addLast("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())} ${text.take(120)}")
++        runCatching { File(context.filesDir, NOTES).writeText(notes.joinToString("\n")) }
++    }
++
++    @Synchronized
++    private fun recentNotes() = notes.joinToString("\n")
++
++    fun record(context: Context, reason: String, events: String = recentNotes()) {
++        runCatching {
++            val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
++            val webView = WebView.getCurrentWebViewPackage()?.versionName
++            val phone = "$time, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, WebView $webView"
++            val report = listOf(
++                phone,
++                reason,
++                engineLog(),
++                if (events.isEmpty()) "" else "Before it:\n$events",
++            ).filter { it.isNotEmpty() }.joinToString("\n\n")
++            // Room for every note. The newest ones are at the end.
++            File(context.filesDir, FILE).writeText(report.take(6000))
++        }
++    }
++
++    // What Chromium and Android logged about a crash, such as its signal number. An app can read its own log lines.
++    private fun engineLog(): String = runCatching {
++        val logcat = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "brief", "-t", "300"))
++        logcat.inputStream.bufferedReader().useLines { lines ->
++            lines.filter { line ->
++                "crash detected" in line || "Fatal signal" in line ||
++                    ((line.startsWith("E/") || line.startsWith("F/")) && "chromium" in line)
++            }.toList()
++        }.takeLast(5).joinToString("\n") { it.take(180) }
++    }.getOrDefault("")
++
++    fun markCrashLoop(context: Context) {
++        runCatching { File(context.filesDir, CRASH_LOOP).createNewFile() }
++    }
++
++    /** True once, at the first start after the screen engine failed twice in a row. */
++    fun takeCrashLoop(context: Context): Boolean = File(context.filesDir, CRASH_LOOP).delete()
++
++    fun setOnScreen(context: Context, onScreen: Boolean) {
++        val marker = File(context.filesDir, ON_SCREEN)
++        runCatching { if (onScreen) marker.createNewFile() else marker.delete() }
++    }
++
++    fun show(activity: Activity) {
++        val file = File(activity.filesDir, FILE)
++        if (!file.exists() && File(activity.filesDir, ON_SCREEN).exists()) {
++            record(activity, "AIRI closed while it was on screen, and left no error. A crash in native code or too little memory can do this.", earlierNotes)
++        }
++        setOnScreen(activity, false)
++        val report = runCatching { file.readText() }.getOrNull() ?: return
++        file.delete()
++        AlertDialog.Builder(activity)
++            .setTitle("AIRI had a problem")
++            .setMessage(report)
++            .setPositiveButton("Close", null)
++            .setNeutralButton("Copy") { _, _ ->
++                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
++                clipboard.setPrimaryClip(ClipData.newPlainText("AIRI problem", report))
++            }
++            .show()
++    }
++}
++
++/** The web app's side of the notes. Android calls it on a thread of its own. */
++class CrashNotes(private val context: Context) {
++    @JavascriptInterface
++    fun note(text: String) = CrashReport.note(context, text)
++
++    @JavascriptInterface
++    fun takeCrashLoop() = CrashReport.takeCrashLoop(context)
++}
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
+new file mode 100644
+index 0000000..583b8b9
+--- /dev/null
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/DeviceSpeechPlugin.kt
+@@ -0,0 +1,104 @@
++package ai.moeru.airi_pocket
++
++import android.os.Bundle
++import android.speech.tts.TextToSpeech
++import android.speech.tts.UtteranceProgressListener
++import android.util.Base64
++import com.getcapacitor.JSObject
++import com.getcapacitor.Plugin
++import com.getcapacitor.PluginCall
++import com.getcapacitor.PluginMethod
++import com.getcapacitor.annotation.CapacitorPlugin
++import java.io.File
++import java.util.Locale
++import java.util.UUID
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * Reads text with the phone's own text-to-speech engine, so AIRI can still talk when the online voice cannot.
++ * The audio goes back to the web app, which plays it like any other voice and moves her mouth with it.
++ */
++@CapacitorPlugin(name = "DeviceSpeech")
++class DeviceSpeechPlugin : Plugin() {
++    private class Utterance(val call: PluginCall, val file: File)
++
++    private var engine: TextToSpeech? = null
++    private var ready = false
++    private val waiting = mutableListOf<PluginCall>()
++    private val utterances = ConcurrentHashMap<String, Utterance>()
++
++    @PluginMethod
++    fun synthesize(call: PluginCall) {
++        activity.runOnUiThread {
++            if (ready) {
++                speak(call)
++            } else {
++                waiting.add(call)
++                // The listener is posted, because a phone without an engine calls it before the constructor returns.
++                if (engine == null) engine = TextToSpeech(context) { status -> activity.runOnUiThread { onEngine(status) } }
++            }
++        }
++    }
++
++    private fun onEngine(status: Int) {
++        val calls = waiting.toList()
++        waiting.clear()
++        val current = engine
++        if (status != TextToSpeech.SUCCESS || current == null) {
++            current?.shutdown()
++            engine = null
++            calls.forEach { it.reject("This phone has no text-to-speech engine that apps can use.") }
++            return
++        }
++        current.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
++            override fun onStart(utteranceId: String) {}
++            override fun onDone(utteranceId: String) = finish(utteranceId, null)
++
++            @Deprecated("Deprecated in Java")
++            override fun onError(utteranceId: String) = finish(utteranceId, "The phone's voice failed.")
++
++            override fun onError(utteranceId: String, errorCode: Int) = finish(utteranceId, "The phone's voice failed (error $errorCode).")
++        })
++        ready = true
++        calls.forEach(::speak)
++    }
++
++    private fun speak(call: PluginCall) {
++        val current = engine
++        val text = call.getString("text")
++        if (current == null || text.isNullOrBlank()) {
++            call.reject("The phone's voice is not ready.")
++            return
++        }
++        call.getString("language")?.takeIf { it.isNotBlank() }?.let { tag ->
++            val locale = Locale.forLanguageTag(tag)
++            if (current.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) current.setLanguage(locale)
++        }
++        val id = UUID.randomUUID().toString()
++        val file = File(context.cacheDir, "speech-$id.wav")
++        utterances[id] = Utterance(call, file)
++        if (current.synthesizeToFile(text, Bundle(), file, id) != TextToSpeech.SUCCESS) {
++            finish(id, "The phone's voice could not read this text.")
++        }
++    }
++
++    private fun finish(id: String, error: String?) {
++        val utterance = utterances.remove(id) ?: return
++        val audio = if (error == null) runCatching { utterance.file.readBytes() }.getOrNull() else null
++        utterance.file.delete()
++        if (audio == null || audio.isEmpty()) {
++            utterance.call.reject(error ?: "The phone's voice returned no audio.")
++            return
++        }
++        val result = JSObject()
++        result.put("data", Base64.encodeToString(audio, Base64.NO_WRAP))
++        utterance.call.resolve(result)
++    }
++
++    override fun handleOnDestroy() {
++        engine?.shutdown()
++        engine = null
++        ready = false
++        super.handleOnDestroy()
++    }
++}
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
+index f91e2b4..698873e 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionPlugin.kt
+@@ -26,7 +26,7 @@ class FloatingCompanionPlugin : Plugin() {
+     }
+     @PluginMethod fun start(call: PluginCall) {
+         if (!Settings.canDrawOverlays(context)) { call.reject("Please allow Display over other apps first."); return }
+-        try { context.startService(Intent(context, FloatingCompanionService::class.java)); val result = JSObject(); result.put("started", true); call.resolve(result) }
++        try { context.startForegroundService(Intent(context, FloatingCompanionService::class.java)); val result = JSObject(); result.put("started", true); call.resolve(result) }
+         catch (e: Exception) { call.reject("Could not start floating companion: ${e.message}") }
+     }
+     @PluginMethod fun stop(call: PluginCall) {
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt
+index b4b6939..c8f3040 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/FloatingCompanionService.kt
+@@ -1,16 +1,23 @@
+ package ai.moeru.airi_pocket
+ 
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
+ import android.app.Service
+ import android.content.Intent
++import android.content.pm.ServiceInfo
+ import android.graphics.Canvas
+ import android.graphics.Color
+ import android.graphics.Paint
+ import android.graphics.PixelFormat
+ import android.graphics.RectF
++import android.os.Build
+ import android.os.IBinder
+ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewConfiguration
+ import android.view.WindowManager
+ import android.widget.FrameLayout
+ import android.widget.Toast
+@@ -25,32 +32,49 @@ class FloatingCompanionService : Service() {
+ 
+     override fun onCreate() {
+         super.onCreate()
++        // Android stops a background service after a short time. A foreground service stays.
++        showNotification()
+         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+         val container = FrameLayout(this)
+         val avatar = AnimatedChibiView(this)
+         avatar.contentDescription = "Animated AIRI girl. Drag to move, tap to open AIRI, long press to close."
+-        container.addView(avatar, FrameLayout.LayoutParams(148, 172))
++        val density = resources.displayMetrics.density
++        val width = (104 * density).toInt()
++        val height = (120 * density).toInt()
++        container.addView(avatar, FrameLayout.LayoutParams(width, height))
+         params = WindowManager.LayoutParams(
+-            156, 180,
++            width, height,
+             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+             PixelFormat.TRANSLUCENT,
+-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = 180 }
++        ).apply { gravity = Gravity.TOP or Gravity.START; x = (8 * density).toInt(); y = (120 * density).toInt() }
+ 
+-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false
++        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false; var held = false
++        val slop = ViewConfiguration.get(this).scaledTouchSlop
++        val hide = Runnable {
++            held = true
++            Toast.makeText(this, "Floating companion hidden", Toast.LENGTH_SHORT).show()
++            stopSelf()
++        }
+         container.setOnTouchListener { _, event ->
+             when (event.action) {
+-                MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; avatar.setTouchMood(true); true }
++                MotionEvent.ACTION_DOWN -> {
++                    downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; held = false
++                    avatar.setTouchMood(true)
++                    container.postDelayed(hide, ViewConfiguration.getLongPressTimeout().toLong())
++                }
+                 MotionEvent.ACTION_MOVE -> {
+                     val dx = (event.rawX - downX).toInt(); val dy = (event.rawY - downY).toInt()
+-                    if (abs(dx) > 8 || abs(dy) > 8) dragged = true
+-                    params.x = (startX + dx).coerceAtLeast(0); params.y = (startY + dy).coerceAtLeast(0)
+-                    try { windowManager.updateViewLayout(container, params) } catch (_: Exception) {}
+-                    true
++                    if (abs(dx) > slop || abs(dy) > slop) { dragged = true; container.removeCallbacks(hide) }
++                    if (dragged) {
++                        params.x = (startX + dx).coerceAtLeast(0); params.y = (startY + dy).coerceAtLeast(0)
++                        try { windowManager.updateViewLayout(container, params) } catch (_: Exception) {}
++                    }
+                 }
+                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                    container.removeCallbacks(hide)
+                     avatar.setTouchMood(false)
+-                    if (event.action == MotionEvent.ACTION_UP && !dragged) {
++                    if (event.action == MotionEvent.ACTION_UP && !dragged && !held) {
+                         avatar.wave()
+                         container.postDelayed({
+                             val launch = packageManager.getLaunchIntentForPackage(packageName)
+@@ -58,17 +82,37 @@ class FloatingCompanionService : Service() {
+                             if (launch != null) startActivity(launch)
+                         }, 350)
+                     }
+-                    true
+                 }
+-                else -> true
+             }
++            true
+         }
+-        container.setOnLongClickListener { stopSelf(); Toast.makeText(this, "Floating companion hidden", Toast.LENGTH_SHORT).show(); true }
+         bubble = container
+         try { windowManager.addView(container, params) } catch (_: Exception) { stopSelf() }
+     }
+ 
+-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        // Each start from the foreground expects the notification again.
++        showNotification()
++        return START_NOT_STICKY
++    }
++
++    private fun showNotification() {
++        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
++            NotificationChannel("floating-companion", "Floating companion", NotificationManager.IMPORTANCE_LOW),
++        )
++        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
++        val notification = Notification.Builder(this, "floating-companion")
++            .setSmallIcon(applicationInfo.icon)
++            .setContentTitle("AIRI is floating")
++            .setContentText("Tap her to open AIRI. Hold her to hide.")
++            .setContentIntent(open)
++            .build()
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
++        } else {
++            startForeground(1, notification)
++        }
++    }
+     override fun onDestroy() { bubble?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }; bubble = null; super.onDestroy() }
+     override fun onBind(intent: Intent?): IBinder? = null
+ }
+@@ -92,7 +136,8 @@ private class AnimatedChibiView(context: android.content.Context) : View(context
+         val hairSwing = sin(t * 1.4f) * 3.5f
+         val blink = (sin(t * 2.6f) > 0.985f) || touch
+         canvas.save()
+-        canvas.translate(w * .5f, h * .48f + breathe)
++        canvas.scale(w / 156f, h / 180f)
++        canvas.translate(156 * .5f, 180 * .48f + breathe)
+         // soft shadow
+         p.color = 0x33000000; canvas.drawOval(RectF(-43f, 67f, 43f, 82f), p)
+         // legs and shoes
+diff --git a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
+index 1e59604..8a21d20 100644
+--- a/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
++++ b/apps/stage-pocket/android/app/src/main/java/ai/moeru/airi_pocket/MainActivity.kt
+@@ -3,12 +3,16 @@ package ai.moeru.airi_pocket
+ import android.graphics.Color
+ import android.net.Uri
+ import android.net.http.SslError
++import android.os.SystemClock
++import android.view.ViewGroup
++import android.webkit.RenderProcessGoneDetail
+ import android.webkit.SslErrorHandler
+ import android.webkit.WebView
+ import com.getcapacitor.Bridge
+ import com.getcapacitor.BridgeActivity
+ import com.getcapacitor.BridgeWebViewClient
+ import com.getcapacitor.Logger
++import com.getcapacitor.WebViewListener
+ import org.json.JSONObject
+ 
+ import ai.moeru.airi_pocket.websocket.HostWebSocketBridge
+@@ -21,18 +25,26 @@ import ai.moeru.airi_pocket.websocket.createHostWebSocketClient
+ class MainActivity : BridgeActivity() {
+     companion object {
+         internal var webSocketSessionFactoryOverrideForTesting: ((String, (HostWebSocketEvent) -> Unit) -> HostWebSocketSession)? = null
++
++        // Kept outside the activity, which is created again after the renderer is lost.
++        private var lastRendererLossAt = 0L
+     }
+ 
+     private val webSocketBridgeClient = createHostWebSocketClient()
+     private var webSocketBridge: HostWebSocketBridge? = null
+ 
+     override fun load() {
++        CrashReport.install(this)
+         registerPlugin(MicrophonePermissionPlugin::class.java)
+         registerPlugin(FloatingCompanionPlugin::class.java)
++        registerPlugin(DeviceSpeechPlugin::class.java)
+         super.load()
+ 
+         val bridge = bridge ?: return
+         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
++        bridge.addWebViewListener(RendererRecovery())
++        bridge.webView.addJavascriptInterface(CrashNotes(applicationContext), "AiriCrashNotes")
++        CrashReport.show(this)
+         installWebSocketBridge(bridge)
+ 
+         if (!bridge.isDevMode) {
+@@ -42,6 +54,16 @@ class MainActivity : BridgeActivity() {
+         bridge.setWebViewClient(DebugTlsBypassWebViewClient(bridge))
+     }
+ 
++    override fun onResume() {
++        super.onResume()
++        CrashReport.setOnScreen(this, true)
++    }
++
++    override fun onPause() {
++        CrashReport.setOnScreen(this, false)
++        super.onPause()
++    }
++
+     override fun onDestroy() {
+         webSocketBridge?.dispose()
+         super.onDestroy()
+@@ -79,6 +101,34 @@ class MainActivity : BridgeActivity() {
+         }
+     }
+ 
++    // Without this, Android closes the whole app when the WebView renderer crashes or is killed to free memory.
++    private inner class RendererRecovery : WebViewListener() {
++        override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
++            CrashReport.record(
++                this@MainActivity,
++                if (detail.didCrash()) {
++                    "AIRI's screen engine (WebView) crashed."
++                } else {
++                    "Android stopped AIRI's screen engine (WebView), usually to free memory."
++                },
++            )
++
++            val now = SystemClock.elapsedRealtime()
++            val repeating = lastRendererLossAt != 0L && now - lastRendererLossAt < 30_000
++            lastRendererLossAt = now
++            // A screen that fails again at once would restart forever, so Android closes the app then.
++            if (repeating) {
++                CrashReport.markCrashLoop(this@MainActivity)
++                return false
++            }
++
++            (webView.parent as? ViewGroup)?.removeView(webView)
++            webView.destroy()
++            recreate()
++            return true
++        }
++    }
++
+     private class DebugTlsBypassWebViewClient(
+         private val bridge: Bridge,
+     ) : BridgeWebViewClient(bridge) {
+diff --git a/apps/stage-pocket/index.html b/apps/stage-pocket/index.html
+index bf25109..6bce2c8 100644
+--- a/apps/stage-pocket/index.html
++++ b/apps/stage-pocket/index.html
+@@ -2,6 +2,8 @@
+ <html lang="en">
+   <head>
+     <meta charset="UTF-8" />
++    <!-- Loaded before the app modules: shims for older Huawei WebViews. -->
++    <script src="/webview-compat.js"></script>
+     <title>AIRI</title>
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
+diff --git a/apps/stage-pocket/src/App.vue b/apps/stage-pocket/src/App.vue
+index 66cc76f..6d077b5 100644
+--- a/apps/stage-pocket/src/App.vue
++++ b/apps/stage-pocket/src/App.vue
+@@ -27,6 +27,9 @@ import { RouterView, useRouter } from 'vue-router'
+ import { toast, Toaster } from 'vue-sonner'
+ 
+ import { useDevicePermissions } from './composables/device-permissions'
++import { installCrashNotes, recoverFromCrashLoop } from './modules/crash-notes'
++import { installDeviceSpeech } from './modules/device-speech'
++import { setUpGeminiVoice } from './modules/gemini-voice-setup'
+ import { getHostWebSocketConnector } from './modules/websocket-bridge'
+ 
+ const contextBridgeStore = useContextBridgeStore()
+@@ -54,6 +57,8 @@ useHearingStore()
+ useSpeechStore()
+ useSettingsStageModel()
+ useVisionStore()
++installDeviceSpeech()
++installCrashNotes(router)
+ 
+ // Defined in `styles/main.css`, so they follow the theme hue (including `dynamic-hue`) and dark mode.
+ const primaryColor = 'var(--stage-transition-primary)'
+@@ -87,6 +92,7 @@ async function loadStartup() {
+     await startup.run('modelIndex', () => displayModelsStore.initialize())
+     await startup.run('card', async () => {
+       await cardStore.initialize()
++      await recoverFromCrashLoop()
+       // Disable AIRI account-backed provider configuration; use your own provider API key.
+       await cardStore.configureForAuthentication(false)
+     })
+@@ -99,6 +105,7 @@ async function loadStartup() {
+     await startup.run('modelData', () => displayModelsStore.loadDisplayModelsFromIndexedDB())
+     await startup.run('modelSelection', () => settingsStore.initializeStageModel())
+     await startup.run('audio', () => settingsAudioDeviceStore.initialize())
++    setUpGeminiVoice()
+   }
+   catch (error) {
+     console.error('Startup failed:', error)
+diff --git a/apps/stage-pocket/src/modules/crash-notes.ts b/apps/stage-pocket/src/modules/crash-notes.ts
+new file mode 100644
+index 0000000..72ab8b9
+--- /dev/null
++++ b/apps/stage-pocket/src/modules/crash-notes.ts
+@@ -0,0 +1,107 @@
++import type { Router } from 'vue-router'
++
++import { errorMessageFrom } from '@moeru/std'
++import { getSpeechBusContext, speechOutputLevel } from '@proj-airi/stage-ui/services/speech/bus'
++import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
++import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
++import { useSettingsStageModel } from '@proj-airi/stage-ui/stores/settings/stage-model'
++import { watch } from 'vue'
++import { toast } from 'vue-sonner'
++
++/** `CrashNotes` in MainActivity.kt. */
++interface CrashNotesHost {
++  note: (text: string) => void
++  /** True once, after the screen engine failed twice in a row and Android closed AIRI. */
++  takeCrashLoop: () => boolean
++}
++
++/** The character that every install has, Hiyori (Pro). */
++const BUILT_IN_CHARACTER = 'preset-live2d-1'
++
++function crashNotesHost() {
++  return (window as Window & { AiriCrashNotes?: CrashNotesHost }).AiriCrashNotes
++}
++
++/**
++ * A character can crash the screen engine each time the home screen shows it, and the choice survives a restart. After
++ * two crashes in a row, this goes back to the built-in character, so AIRI opens again. Call it once the characters are
++ * loaded and before the chosen one draws.
++ */
++export async function recoverFromCrashLoop() {
++  if (!crashNotesHost()?.takeCrashLoop())
++    return
++  const cards = useAiriCardStore()
++  if (useSettingsStageModel().stageModelSelected === BUILT_IN_CHARACTER)
++    return
++  if (await cards.setActiveCardDefaultAvatarModel(BUILT_IN_CHARACTER))
++    toast.info('The screen crashed twice in a row, so AIRI switched back to Hiyori. Your other characters are still there.', { duration: 15_000 })
++}
++
++/**
++ * Tells the Android app what AIRI is doing, so the crash box can show the last events before a crash of the screen
++ * engine (WebView). The notes hold event names and numbers, never text from a chat.
++ */
++export function installCrashNotes(router: Router) {
++  const host = crashNotesHost()
++  if (!host)
++    return
++
++  function note(text: string) {
++    // Chromium reports the size of the JavaScript heap.
++    const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize
++    host!.note(heap ? `${text} [${Math.round(heap / 1e6)} MB]` : text)
++  }
++
++  note(`screen started ${window.innerWidth}x${window.innerHeight}`)
++
++  // Which character is on screen. The ids are preset names or random ones.
++  const stageModel = useSettingsStageModel()
++  watch(() => {
++    const id = stageModel.stageModelSelectedDisplayModel?.id
++    return id && `${stageModel.stageModelRenderer} ${id}`
++  }, (character) => {
++    if (character)
++      note(`character ${character}`)
++  }, { immediate: true })
++
++  const chat = useChatStore()
++  chat.onBeforeSend(async () => note('message sent'))
++  chat.onStreamEnd(async () => note('reply received'))
++
++  let quiet: ReturnType<typeof setTimeout> | undefined
++  getSpeechBusContext().on(speechOutputLevel, ({ body }) => {
++    if (!body?.level)
++      return
++    if (quiet === undefined)
++      note('speaking')
++    else
++      clearTimeout(quiet)
++    quiet = setTimeout(() => {
++      quiet = undefined
++      note('speaking ended')
++    }, 1500)
++  })
++
++  router.afterEach(to => note(`page ${to.path}`))
++  document.addEventListener('visibilitychange', () => note(`screen ${document.visibilityState}`))
++
++  // The keyboard changes the height of the page.
++  let height = window.innerHeight
++  window.addEventListener('resize', () => {
++    if (Math.abs(window.innerHeight - height) < 100)
++      return
++    height = window.innerHeight
++    note(`resized ${window.innerWidth}x${height}`)
++  })
++
++  // Capture, because these events do not bubble from their canvas.
++  document.addEventListener('webglcontextlost', () => note('graphics context lost'), true)
++  document.addEventListener('webglcontextrestored', () => note('graphics context restored'), true)
++
++  window.addEventListener('error', (event) => {
++    // Chromium reports this harmless one on most page changes, and it pushed older events out of the crash box.
++    if (!event.message.startsWith('ResizeObserver loop'))
++      note(`error: ${event.message}`)
++  })
++  window.addEventListener('unhandledrejection', event => note(`rejected: ${errorMessageFrom(event.reason) ?? 'unknown'}`))
++}
+diff --git a/apps/stage-pocket/src/modules/device-speech.ts b/apps/stage-pocket/src/modules/device-speech.ts
+new file mode 100644
+index 0000000..067d61b
+--- /dev/null
++++ b/apps/stage-pocket/src/modules/device-speech.ts
+@@ -0,0 +1,35 @@
++import { Capacitor, registerPlugin } from '@capacitor/core'
++import { registerDeviceSpeech } from '@proj-airi/stage-ui/libs/speech/device-speech'
++
++interface DeviceSpeechPlugin {
++  synthesize: (options: { text: string, language?: string }) => Promise<{ data: string }>
++}
++
++const DeviceSpeech = registerPlugin<DeviceSpeechPlugin>('DeviceSpeech')
++
++// An engine that never answers must not leave a reply waiting forever.
++const TIMEOUT_MS = 20_000
++
++/** Offers the text-to-speech engine of the phone as a voice for when the online voice cannot speak. */
++export function installDeviceSpeech() {
++  if (Capacitor.getPlatform() !== 'android')
++    return
++
++  registerDeviceSpeech(async (text, language, signal) => {
++    signal.throwIfAborted()
++    let timer: ReturnType<typeof setTimeout> | undefined
++    try {
++      const { data } = await Promise.race([
++        DeviceSpeech.synthesize({ text, language }),
++        new Promise<never>((_, reject) => {
++          timer = setTimeout(() => reject(new Error('The phone\'s voice did not answer.')), TIMEOUT_MS)
++        }),
++      ])
++      signal.throwIfAborted()
++      return new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type: 'audio/wav' })
++    }
++    finally {
++      clearTimeout(timer)
++    }
++  })
++}
+diff --git a/apps/stage-pocket/src/modules/gemini-voice-setup.ts b/apps/stage-pocket/src/modules/gemini-voice-setup.ts
+new file mode 100644
+index 0000000..146dece
+--- /dev/null
++++ b/apps/stage-pocket/src/modules/gemini-voice-setup.ts
+@@ -0,0 +1,89 @@
++import { defineDeviceSetting, useDeviceSetting } from '@proj-airi/stage-shared/storage'
++import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
++import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
++import { useSpeechStore } from '@proj-airi/stage-ui/stores/modules/speech'
++import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
++import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
++import { computed, watch } from 'vue'
++import { toast } from 'vue-sonner'
++
++defineDeviceSetting('pocket', 'gemini-voice-setup')
++
++const SPEECH_PROVIDER = 'google-gemini-audio-speech'
++const HEARING_PROVIDER = 'google-gemini-transcription'
++
++/**
++ * Gives AIRI a voice and ears with the key that the user entered for Gemini chat, so talking works without a second
++ * setup. It picks them once. Later choices in Settings stay as they are.
++ */
++export function setUpGeminiVoice() {
++  const providers = useProviderStore()
++  const config = useProviderConfigStore()
++  const consciousness = useConsciousnessStore()
++  const speech = useSpeechStore()
++  const hearing = useHearingStore()
++  const done = useDeviceSetting('pocket.gemini-voice-setup', false)
++
++  const chatKey = computed(() => {
++    const chat = config.providers[consciousness.activeProvider]
++    if (!consciousness.activeModel || chat?.definitionId !== 'google-generative-ai')
++      return ''
++    const key = chat.config.apiKey
++    return typeof key === 'string' ? key.trim() : ''
++  })
++
++  // The chat key that was copied last. A voice provider with any other key was set up by hand.
++  let copied = ''
++
++  async function copyKey(providerId: string, apiKey: string) {
++    await providers.initializeProvider(providerId)
++    const current = config.providers[providerId]?.config.apiKey
++    if (current && current !== copied && current !== apiKey)
++      return
++    await config.patchProviderConfig(providerId, { apiKey })
++    await providers.forceProviderConfigured(providerId)
++  }
++
++  async function chooseOnce(apiKey: string) {
++    if (done.value)
++      return
++
++    let changed = false
++    if (!speech.activeSpeechProvider || speech.activeSpeechProvider === 'speech-noop') {
++      await copyKey(SPEECH_PROVIDER, apiKey)
++      await speech.selectProviderModel(SPEECH_PROVIDER, 'gemini-3.8-flash-lite-tts', 'Leda')
++      speech.enabled = true
++      changed = true
++    }
++    if (!hearing.activeTranscriptionProvider) {
++      await copyKey(HEARING_PROVIDER, apiKey)
++      hearing.activeCustomModelName = ''
++      hearing.activeTranscriptionProvider = HEARING_PROVIDER
++      hearing.activeTranscriptionModel = 'gemini-3.5-flash-lite'
++      // Both send each spoken message to the chat model again, which uses up a free key much faster.
++      hearing.rephraseEnabled = false
++      hearing.endJudgeEnabled = false
++      changed = true
++    }
++    done.value = true
++
++    if (changed)
++      toast.success('AIRI can now talk and listen with your Gemini key.')
++  }
++
++  async function apply(apiKey: string) {
++    await chooseOnce(apiKey)
++    if (speech.activeSpeechProvider === SPEECH_PROVIDER)
++      await copyKey(SPEECH_PROVIDER, apiKey)
++    if (hearing.activeTranscriptionProvider === HEARING_PROVIDER)
++      await copyKey(HEARING_PROVIDER, apiKey)
++    copied = apiKey
++  }
++
++  // One change at a time, because the key changes with each typed character.
++  let queue = Promise.resolve()
++  watch(chatKey, (apiKey) => {
++    if (apiKey)
++      queue = queue.then(() => apply(apiKey)).catch(error => console.error('Gemini voice setup failed:', error))
++  }, { immediate: true })
++}
+diff --git a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+index a815c54..40a54fb 100644
+--- a/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
++++ b/apps/stage-pocket/src/pages/settings/system/floating-companion.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import { ref } from 'vue'
+-import { FloatingCompanion } from '../../modules/floating-companion'
++import { FloatingCompanion } from '../../../modules/floating-companion'
+ const status = ref('')
+ const busy = ref(false)
+ async function allowOverlay() { busy.value = true; try { await FloatingCompanion.requestOverlayPermission(); status.value = 'Enable “Display over other apps” for AIRI in Android settings, then return here.' } catch { status.value = 'This feature is available in the Android app only.' } finally { busy.value = false } }
+diff --git a/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts b/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
+index 0446b6c..c0af40c 100644
+--- a/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
++++ b/packages/core-agent/src/runtime/chat-orchestrator-runtime.test.ts
+@@ -2168,6 +2168,27 @@ it('runs consecutive orchestrator turns through the real Responses adapter', asy
+   expect(JSON.stringify(harness.lifecycleRecords)).toContain('answer')
+ })
+ 
++// ROOT CAUSE:
++// A token or a tag that the model wrote wrong hid all of its reply, so the chat stored an empty bubble.
++it.each([
++  ['<|ACT {"emotion":"happy"}> My name is Iru!', 'My name is Iru!'],
++  ['<emotion> My name is Iru!', 'My name is Iru!'],
++])('shows and speaks the words of %s', async (reply, words) => {
++  const harness = createHarness()
++  const literals: string[] = []
++  harness.runtime.hooks.onTokenLiteral(async (text) => {
++    literals.push(text)
++  })
++  harness.stream.mockImplementationOnce(async (_model, _provider, _context, options) => {
++    await options?.onStreamEvent?.({ type: 'text-delta', text: reply })
++  })
++  await harness.runtime.ingest('What is your name', { model: 'test', chatProvider: provider })
++  const saved = harness.sessionMessages['session-1'].at(-1)
++  expect(saved).toMatchObject({ role: 'assistant', slices: [{ type: 'text' }] })
++  expect(saved?.role === 'assistant' && saved.slices.map(slice => slice.type === 'text' && slice.text.trim())).toEqual([words])
++  expect(literals.join('').trim()).toBe(words)
++})
++
+ describe('chat stickers', () => {
+   it('renders a split marker once without sending it to speech or special hooks', async () => {
+     const harness = createHarness()
+diff --git a/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts b/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
+index 4e67d4d..59cfba8 100644
+--- a/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
++++ b/packages/core-agent/src/runtime/chat-orchestrator-runtime.ts
+@@ -14,7 +14,7 @@ import { chatMessagesToTurns } from '../messages/chat-completions'
+ import { formatTimePrefix } from '../messages/datetime-prefix'
+ import { renderConversationPreview } from '../messages/preview'
+ import { createChatHooks } from './agent-hooks'
+-import { useLlmmarkerParser } from './llm-marker-parser'
++import { recoverHiddenReply, useLlmmarkerParser } from './llm-marker-parser'
+ import { invocationsOf } from './recipe'
+ import { categorizeResponse, createStreamingCategorizer } from './response-categoriser'
+ 
+@@ -1413,6 +1413,22 @@ export function createChatOrchestratorRuntime(deps: ChatOrchestratorRuntimeDeps)
+       if (shouldAbort())
+         return
+ 
++      // A control token or a tag that the model wrote wrong can hide all of its reply. Show the words then.
++      if (fullText.trim() && buildingMessage.slices.every(slice => slice.type === 'text' && !slice.text.trim())) {
++        const recovered = await recoverHiddenReply(fullText)
++        if (shouldAbort())
++          return
++        if (recovered) {
++          buildingMessage.content = recovered
++          buildingMessage.slices = [{ type: 'text', text: recovered }]
++          buildingMessage.categorization = { reasoning: buildingMessage.categorization?.reasoning ?? '', speech: recovered }
++          await hooks.emitTokenLiteralHooks(recovered, streamingMessageContext)
++          if (shouldAbort())
++            return
++          updateStream(sessionId, buildingMessage)
++        }
++      }
++
+       generationCompleted = true
+       buildingMessage.generationTranscript = generatedTurn
+       try {
+diff --git a/packages/core-agent/src/runtime/llm-marker-parser.test.ts b/packages/core-agent/src/runtime/llm-marker-parser.test.ts
+index a62db1f..66a0938 100644
+--- a/packages/core-agent/src/runtime/llm-marker-parser.test.ts
++++ b/packages/core-agent/src/runtime/llm-marker-parser.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from 'vitest'
+ 
+-import { useLlmmarkerParser } from './llm-marker-parser'
++import { recoverHiddenReply, useLlmmarkerParser } from './llm-marker-parser'
+ 
+ /**
+  * @example
+@@ -89,3 +89,70 @@ describe('useLlmmarkerParser', () => {
+     expect(collectedLiterals.join('')).toBe('查曼谷和上海未来三天的天气。第 1/3 步完成。')
+   })
+ })
++
++// ROOT CAUSE:
++// A model often writes the closing `|>` of a control token wrong. The parser then waited for `|>` until the reply
++// ended, so the chat showed an empty bubble, while the history told the model that it had answered.
++describe('tokens that a model writes wrong', () => {
++  async function parse(reply: string, chunkLength: number) {
++    let literal = ''
++    const specials: string[] = []
++    const parser = useLlmmarkerParser({
++      onLiteral: (text) => {
++        literal += text
++      },
++      onSpecial: (special) => {
++        specials.push(special)
++      },
++    })
++    for (let start = 0; start < reply.length; start += chunkLength)
++      await parser.consume(reply.slice(start, start + chunkLength))
++    await parser.end()
++    return { literal: literal.trim(), specials }
++  }
++
++  const act = '<|ACT {"emotion":"happy"}|>'
++
++  it.each([
++    '<|ACT {"emotion":"happy"}> My name is Iru!',
++    '<|ACT {"emotion":"happy"}| My name is Iru!',
++    '<|ACT {"emotion":"happy"} My name is Iru!',
++    '<|ACT {"emotion":"happy"}}|> My name is Iru!',
++    '<ACT {"emotion":"happy"}> My name is Iru!',
++    '<ACT {"emotion":"happy"}|> My name is Iru!',
++  ])('keeps the words after %s', async (reply) => {
++    for (const chunkLength of [1, 3, 7, reply.length])
++      expect(await parse(reply, chunkLength)).toEqual({ literal: 'My name is Iru!', specials: [act] })
++  })
++
++  it('ends delays and stickers the same way', async () => {
++    for (const chunkLength of [1, 4, 100]) {
++      expect(await parse('<|DELAY 1> Wow <|STICKER heart> yes <DELAY 3> ok', chunkLength)).toEqual({
++        literal: 'Wow  yes  ok',
++        specials: ['<|DELAY 1|>', '<|STICKER heart|>', '<|DELAY 3|>'],
++      })
++    }
++  })
++
++  it('leaves correct tokens and ordinary text as they are', async () => {
++    const reply = `<|ACT {"emotion":{"name":"happy","intensity":1},"motion":"wave }>"}|> I <3 you, a<b, <ACTUALLY> <Dog>`
++    for (const chunkLength of [1, 5, 500]) {
++      expect(await parse(reply, chunkLength)).toEqual({
++        literal: 'I <3 you, a<b, <ACTUALLY> <Dog>',
++        specials: ['<|ACT {"emotion":{"name":"happy","intensity":1},"motion":"wave }>"}|>'],
++      })
++    }
++  })
++
++  it.each([
++    ['<|ACT happy> My name is Iru!', 'My name is Iru!'],
++    ['<|ACT happy My name is Iru!', 'My name is Iru!'],
++    ['<response>My name is Iru!</response>', 'My name is Iru!'],
++    ['<emotion> My name is Iru!', 'My name is Iru!'],
++    ['<think>secret plan', ''],
++    ['<|ACT {"emotion":"happy"}|>', ''],
++    ['<|ACT {"emo', ''],
++  ])('recovers the words of %s', async (reply, words) => {
++    expect(await recoverHiddenReply(reply)).toBe(words)
++  })
++})
+diff --git a/packages/core-agent/src/runtime/llm-marker-parser.ts b/packages/core-agent/src/runtime/llm-marker-parser.ts
+index b6cfb7b..045fced 100644
+--- a/packages/core-agent/src/runtime/llm-marker-parser.ts
++++ b/packages/core-agent/src/runtime/llm-marker-parser.ts
+@@ -2,6 +2,9 @@ const TAG_OPEN = '<|'
+ const TAG_CLOSE = '|>'
+ const ESCAPED_TAG_OPEN = '<{\'|\'}'
+ const ESCAPED_TAG_CLOSE = '{\'|\'}>'
++// A model can also drop the first `|` of a token, as in `<ACT {...}|>`.
++const BARE_TOKEN_OPEN = /<(?:ACT|CALL|DELAY)\s+(?=[{[\d])/
++const PARTIAL_BARE_TOKEN_OPEN = /<(?:A(?:C(?:T\s*)?)?|C(?:A(?:L(?:L\s*)?)?)?|D(?:E(?:L(?:A(?:Y\s*)?)?)?)?)$/
+ 
+ /** A point in the text. The parser settles it once every literal before it is handled. */
+ interface MarkerFlush {
+@@ -13,6 +16,74 @@ type MarkerToken
+     | { type: 'special', value: string }
+     | { type: 'flush', flush: MarkerFlush }
+ 
++/** The index after the bracket that closes the JSON value at `start`, when the text holds all of the value. */
++function jsonEnd(text: string, start: number): number | undefined {
++  let depth = 0
++  let inString = false
++  for (let index = start; index < text.length; index++) {
++    const char = text[index]
++    if (inString) {
++      if (char === '\\')
++        index++
++      else if (char === '"')
++        inString = false
++    }
++    else if (char === '"') {
++      inString = true
++    }
++    else if (char === '{' || char === '[') {
++      depth++
++    }
++    else if (char === '}' || char === ']') {
++      depth--
++      if (depth === 0)
++        return index + 1
++    }
++  }
++}
++
++/**
++ * Finds the end of a control token from its payload. Models often write the closing `|>` wrong, for example as `>`.
++ * Without this, the rest of the reply stays inside the token and the chat shows an empty bubble.
++ *
++ * `text` starts with the token. Returns the length of the token and its correct form, or undefined when the text does
++ * not hold the end yet, or when it is not such a token.
++ */
++function closeByPayload(text: string): { length: number, special: string } | undefined {
++  const head = /^<\|?(ACT|CALL|DELAY|STICKER)\s+/.exec(text)
++  if (!head)
++    return
++
++  const [{ length: start }, name] = head
++  let end: number | undefined
++  if (name === 'ACT' || name === 'CALL') {
++    if (text[start] === '{' || text[start] === '[')
++      end = jsonEnd(text, start)
++  }
++  else {
++    // A delay is a number and a sticker is an id. Any other next character means that the payload is something else.
++    const value = (name === 'DELAY' ? /^\d+(?:\.\d+)?/ : /^[a-z0-9-]+/).exec(text.slice(start))?.[0]
++    if (value && /^[\s|>]/.test(text.slice(start + value.length)))
++      end = start + value.length
++  }
++  if (end === undefined)
++    return
++
++  // The closing mark can follow extra brackets, or lack one of its characters.
++  const rest = text.slice(end)
++  const closer = /^\s*(?:[\]}]\s*)*(?:\|\s*>|[|>])?/.exec(rest)![0]
++  // More text can still change the closing mark.
++  if (closer.length === rest.length && !closer.endsWith('>'))
++    return
++  if (text.startsWith(TAG_OPEN) && closer.trim() === TAG_CLOSE)
++    return { length: end + closer.length, special: text.slice(0, end + closer.length) }
++
++  return {
++    length: end + (/[\]}|>]/.test(closer) ? closer.length : 0),
++    special: `${TAG_OPEN}${name} ${text.slice(start, end)}${TAG_CLOSE}`,
++  }
++}
++
+ interface MarkerParserOptions {
+   minLiteralEmitLength?: number
+ }
+@@ -89,11 +160,15 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+ 
+       while (buffer.length > 0) {
+         if (!inTag) {
+-          const openTagIndex = buffer.indexOf(TAG_OPEN)
++          const marked = buffer.indexOf(TAG_OPEN)
++          const bare = BARE_TOKEN_OPEN.exec(buffer)?.index ?? -1
++          const openTagIndex = bare >= 0 && (marked < 0 || bare < marked) ? bare : marked
+           if (openTagIndex < 0) {
+-            if (buffer.length - tailLength >= minLiteralEmitLength) {
+-              const emit = buffer.slice(0, -tailLength)
+-              buffer = buffer.slice(-tailLength)
++            const partial = PARTIAL_BARE_TOKEN_OPEN.exec(buffer)?.index ?? buffer.length
++            const emitLength = Math.min(buffer.length - tailLength, partial)
++            if (emitLength >= minLiteralEmitLength) {
++              const emit = buffer.slice(0, emitLength)
++              buffer = buffer.slice(emitLength)
+               await onLiteral(emit)
+             }
+             break
+@@ -107,13 +182,17 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+           inTag = true
+         }
+         else {
+-          const closeTagIndex = buffer.indexOf(TAG_CLOSE)
+-          if (closeTagIndex < 0)
+-            break
++          let token = closeByPayload(buffer)
++          if (!token) {
++            const closeTagIndex = buffer.indexOf(TAG_CLOSE)
++            if (closeTagIndex < 0)
++              break
++            const length = closeTagIndex + TAG_CLOSE.length
++            token = { length, special: buffer.slice(0, length) }
++          }
+ 
+-          const emit = buffer.slice(0, closeTagIndex + TAG_CLOSE.length)
+-          buffer = buffer.slice(closeTagIndex + TAG_CLOSE.length)
+-          await onSpecial(emit)
++          buffer = buffer.slice(token.length)
++          await onSpecial(token.special)
+           inTag = false
+         }
+       }
+@@ -126,6 +205,11 @@ function createLlmMarkerParser(options?: MarkerParserOptions) {
+         buffer = ''
+       }
+     },
++
++    /** The token that has no end yet, or an empty string. */
++    openToken() {
++      return inTag ? buffer : ''
++    },
+   }
+ }
+ 
+@@ -168,6 +252,31 @@ function createLlmMarkerStream(input: ReadableStream<string | MarkerFlush>, opti
+   return stream
+ }
+ 
++/**
++ * The words of a whole reply without its control tokens, reasoning, and tags.
++ *
++ * Use when:
++ * - The streaming parsers hid all of a reply, so the chat can still show what the model wrote.
++ */
++export async function recoverHiddenReply(text: string): Promise<string> {
++  let words = ''
++  const keep = (literal: string) => {
++    words += literal
++  }
++  const parser = createLlmMarkerParser()
++  await parser.consume(text, keep, () => {})
++  await parser.flush(keep)
++  // A token that never ends can hold the reply. Drop its name and its payload: unfinished JSON to the end of the line,
++  // or one word.
++  const open = parser.openToken().replace(/^<\|?\w*[ \t]*/, '')
++  words += open.replace(open.startsWith('{') || open.startsWith('[') ? /^.*/ : /^[\w-]*(?:\|?>|\|)?/, '')
++
++  return words
++    .replace(/<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
++    .replace(/<\/?[a-z][^<>]*>/gi, '')
++    .trim()
++}
++
+ /**
+  * Creates a streaming parser for LLM responses with AIRI special markers.
+  *
+diff --git a/packages/i18n/src/locales/en/base.yaml b/packages/i18n/src/locales/en/base.yaml
+index bcc10ac..fbf24f8 100644
+--- a/packages/i18n/src/locales/en/base.yaml
++++ b/packages/i18n/src/locales/en/base.yaml
+@@ -60,7 +60,7 @@ prompt:
+     - <{'|'}DELAY 1{'|'}> (Delay for 1 second)
+     - <{'|'}DELAY 3{'|'}> (Delay for 3 seconds)
+ 
+-    And the last, do what ever you want!
++    And the last, do what ever you want! But when you are asked a question, always answer it clearly first.
+ toaster:
+   pwaUpdateReady:
+     message: New version ready, reload now?
+diff --git a/packages/model-driver-lipsync/package.json b/packages/model-driver-lipsync/package.json
+index 5d4caea..3e10da0 100644
+--- a/packages/model-driver-lipsync/package.json
++++ b/packages/model-driver-lipsync/package.json
+@@ -5,10 +5,12 @@
+   "private": true,
+   "exports": {
+     ".": "./src/index.ts",
++    "./analyser": "./src/analyser.ts",
+     "./live2d": "./src/live2d/index.ts",
+     "./runtime/wlipsync": "./src/runtime/wlipsync/index.ts",
+     "./shared/wlipsync": "./src/shared/wlipsync/index.ts",
+-    "./shared/wlipsync/profile.json": "./src/shared/wlipsync/profile.json"
++    "./shared/wlipsync/profile.json": "./src/shared/wlipsync/profile.json",
++    "./vowel-source": "./src/vowel-source.ts"
+   },
+   "scripts": {
+     "test:run": "vitest run --config vitest.config.ts",
+diff --git a/packages/model-driver-lipsync/src/analyser.ts b/packages/model-driver-lipsync/src/analyser.ts
+new file mode 100644
+index 0000000..cd93b3f
+--- /dev/null
++++ b/packages/model-driver-lipsync/src/analyser.ts
+@@ -0,0 +1,32 @@
++// Android uses these built-in nodes in place of the wLipSync AudioWorklet, which runs WebAssembly on the audio thread.
++// On a Huawei phone, AIRI's screen engine (WebView 114) crashed in chats, and on the home screen after a character
++// change. A 3D character loads that worklet as soon as it shows.
++//
++// This module must not import `wlipsync`, which needs Web Audio as soon as it loads.
++
++/** How far the mouth opens (0 to `cap`), from loudness alone. */
++export function createAnalyserLipSync(context: AudioContext, cap = 0.7) {
++  const node = context.createAnalyser()
++  node.fftSize = 1024
++  const samples = new Float32Array(node.fftSize)
++  // The loudest recent sound, so a quiet voice moves the mouth as much as a loud one.
++  let peak = 0
++  let open = 0
++  let last = performance.now()
++
++  return {
++    node,
++    getMouthOpen() {
++      const now = performance.now()
++      const elapsed = Math.min(now - last, 100)
++      last = now
++      node.getFloatTimeDomainData(samples)
++      const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length)
++      // The peak halves in 2 seconds. Its floor keeps quiet noise from opening the mouth.
++      peak = Math.max(rms, peak * 0.5 ** (elapsed / 2000), 0.05)
++      const target = rms < 0.01 ? 0 : cap * Math.min(1, 1.5 * rms / peak)
++      open += (target - open) * Math.min(1, elapsed / 60)
++      return open
++    },
++  }
++}
+diff --git a/packages/model-driver-lipsync/src/vowel-source.ts b/packages/model-driver-lipsync/src/vowel-source.ts
+new file mode 100644
+index 0000000..1650436
+--- /dev/null
++++ b/packages/model-driver-lipsync/src/vowel-source.ts
+@@ -0,0 +1,26 @@
++import type { Profile } from './shared/wlipsync'
++import type { WLipSyncFrame } from './shared/wlipsync/vowel-driver'
++
++import { createAnalyserLipSync } from './analyser'
++import { createWLipSyncNode } from './runtime/wlipsync'
++import { wlipsyncProfile } from './shared/wlipsync'
++
++/** What moves the mouth of VRM and MMD characters. Speech goes into `node`, and `read` returns the latest frame. */
++export interface VowelSource {
++  node: AudioNode
++  read: () => WLipSyncFrame
++}
++
++/**
++ * Creates the wLipSync worklet, or with `analyser` a loudness reader from built-in nodes (see `./analyser`). Loudness
++ * cannot tell vowels apart, so the analyser opens the mouth on "A" only.
++ */
++export async function createVowelSource(context: AudioContext, analyser: boolean): Promise<VowelSource> {
++  if (analyser) {
++    const { node, getMouthOpen } = createAnalyserLipSync(context, 1)
++    return { node, read: () => ({ volume: getMouthOpen(), weights: { A: 1 } }) }
++  }
++
++  const node = await createWLipSyncNode(context, wlipsyncProfile as Profile)
++  return { node, read: () => node }
++}
+diff --git a/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts b/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts
+new file mode 100644
+index 0000000..0e5f25c
+--- /dev/null
++++ b/packages/provider-inference/src/providers/cloud/google-gemini-transcription/index.ts
+@@ -0,0 +1,122 @@
++import type { TranscriptionModel } from '@xsai/audio'
++
++import { z } from 'zod'
++
++import { defineProvider } from '../../registry'
++
++const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/'
++const DEFAULT_MODEL = 'gemini-3.5-flash-lite'
++
++// The Gemini API has no OpenAI `audio/transcriptions` endpoint. A Gemini model transcribes audio that it receives as a
++// part of an ordinary request.
++const PROMPT = 'Transcribe the speech in this audio word for word, in the language that is spoken. Reply with the transcript only, without quotes or notes. If nobody speaks, reply with nothing.'
++
++const googleGeminiTranscriptionConfigSchema = z.object({
++  apiKey: z.string(),
++  baseUrl: z.string().default(DEFAULT_BASE_URL),
++})
++
++type GoogleGeminiTranscriptionConfig = z.input<typeof googleGeminiTranscriptionConfigSchema>
++
++const googleGeminiTranscriptionModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const
++
++function normalizeBaseUrl(baseUrl: string | undefined) {
++  const value = baseUrl?.trim() || DEFAULT_BASE_URL
++  return value.endsWith('/') ? value : `${value}/`
++}
++
++function encodeBase64(bytes: Uint8Array) {
++  let binary = ''
++  for (let index = 0; index < bytes.length; index += 0x8000)
++    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
++  return btoa(binary)
++}
++
++function createTranscriptionModel(apiKey: string, baseUrl: string, model: string): TranscriptionModel {
++  return async ({ audio, language, signal }) => {
++    const data = encodeBase64(new Uint8Array(await audio.arrayBuffer()))
++    const response = await fetch(new URL(`models/${model}:generateContent`, baseUrl), {
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
++      body: JSON.stringify({
++        contents: [{
++          role: 'user',
++          parts: [
++            { inlineData: { mimeType: audio.type || 'audio/wav', data } },
++            { text: language ? `${PROMPT} The speaker speaks "${language}".` : PROMPT },
++          ],
++        }],
++      }),
++      signal,
++    })
++
++    const body = await response.json().catch(() => undefined) as {
++      candidates?: { content?: { parts?: { text?: string, thought?: boolean }[] } }[]
++      error?: { message?: string }
++    } | undefined
++    if (!response.ok)
++      throw new Error(`Gemini transcription failed (HTTP ${response.status}): ${body?.error?.message ?? response.statusText}`)
++
++    const text = (body?.candidates?.[0]?.content?.parts ?? [])
++      .map(part => part.thought ? '' : part.text ?? '')
++      .join('')
++      .trim()
++
++    return new ReadableStream({
++      start(controller) {
++        controller.enqueue({ type: 'transcription.start' })
++        controller.enqueue({ type: 'transcription.end', text })
++        controller.close()
++      },
++    })
++  }
++}
++
++export const providerGoogleGeminiTranscription = defineProvider<GoogleGeminiTranscriptionConfig, 'google-gemini-transcription'>({
++  id: 'google-gemini-transcription',
++  name: 'Google Gemini',
++  nameLocalize: ({ t }) => t('settings.pages.providers.provider.google-gemini-audio-speech.title'),
++  description: 'aistudio.google.com',
++  descriptionLocalize: ({ t }) => t('settings.pages.providers.provider.google-gemini-audio-speech.description'),
++  tasks: ['speech-to-text', 'automatic-speech-recognition', 'asr', 'stt'],
++  icon: 'i-lobe-icons:gemini',
++  iconColor: 'i-lobe-icons:gemini-color',
++  capabilities: {
++    transcription: { protocol: 'http', generateOutput: true, streamOutput: false, streamInput: false },
++  },
++  createProviderConfig: () => googleGeminiTranscriptionConfigSchema,
++  createProvider(config) {
++    const apiKey = config.apiKey.trim()
++    const baseUrl = normalizeBaseUrl(config.baseUrl)
++    return {
++      transcription: (model?: string) => createTranscriptionModel(apiKey, baseUrl, model || DEFAULT_MODEL),
++    }
++  },
++  validationRequiredWhen: config => Boolean(config.apiKey?.trim()),
++  validators: {
++    validateConfig: [
++      ({ t }) => ({
++        id: 'google-gemini-transcription:check-config',
++        name: t('settings.pages.providers.catalog.edit.validators.openai-compatible.check-config.title'),
++        validator: async (config) => {
++          const valid = Boolean(config.apiKey?.trim())
++          return {
++            errors: valid ? [] : [{ error: new Error('API Key is required.') }],
++            reason: valid ? '' : 'API Key is required.',
++            reasonKey: '',
++            valid,
++          }
++        },
++      }),
++    ],
++  },
++  extraMethods: {
++    listModels: async () => googleGeminiTranscriptionModels.map(id => ({
++      id,
++      name: id,
++      provider: 'google-gemini-transcription',
++      description: 'Gemini model that transcribes speech',
++      capabilities: ['speech-to-text'],
++    })),
++  },
++})
+diff --git a/packages/provider-inference/src/providers/index.ts b/packages/provider-inference/src/providers/index.ts
+index 4e28ae7..d653b27 100644
+--- a/packages/provider-inference/src/providers/index.ts
++++ b/packages/provider-inference/src/providers/index.ts
+@@ -18,6 +18,7 @@ import { providerElevenLabs } from './cloud/elevenlabs'
+ import { providerFeatherlessAI } from './cloud/featherless-ai'
+ import { providerFireworksAI } from './cloud/fireworks-ai'
+ import { providerGoogleGeminiAudioSpeech } from './cloud/google-gemini-audio-speech'
++import { providerGoogleGeminiTranscription } from './cloud/google-gemini-transcription'
+ import { providerGoogleGenerativeAI } from './cloud/google-generative-ai'
+ import { providerGroq } from './cloud/groq'
+ import { providerMimo } from './cloud/mimo'
+@@ -107,6 +108,7 @@ export const portableProviderDefinitions = eraseProviderDefinitions(
+   providerFeatherlessAI,
+   providerFireworksAI,
+   providerGoogleGeminiAudioSpeech,
++  providerGoogleGeminiTranscription,
+   providerGoogleGenerativeAI,
+   providerGroq,
+   providerMinimax,
+diff --git a/packages/stage-pages/src/pages/settings/providers/transcription/google-gemini-transcription.vue b/packages/stage-pages/src/pages/settings/providers/transcription/google-gemini-transcription.vue
+new file mode 100644
+index 0000000..f266cbb
+--- /dev/null
++++ b/packages/stage-pages/src/pages/settings/providers/transcription/google-gemini-transcription.vue
+@@ -0,0 +1,110 @@
++<script setup lang="ts">
++import type { TranscriptionProvider } from '@proj-airi/provider-inference'
++
++import {
++  TranscriptionPlayground,
++  TranscriptionProviderSettings,
++} from '@proj-airi/stage-ui/components'
++import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
++import { useProviderConfigStore } from '@proj-airi/stage-ui/stores/providers/config'
++import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
++import { FieldCombobox } from '@proj-airi/ui'
++import { storeToRefs } from 'pinia'
++import { computed, onMounted, watch } from 'vue'
++
++const hearingStore = useHearingStore()
++const providersStore = useProviderStore()
++const providerStore = useProviderConfigStore()
++const { configs: providers } = storeToRefs(providerStore)
++
++// Get provider metadata
++const providerId = 'google-gemini-transcription'
++const defaultModel = 'gemini-3.5-flash-lite'
++
++// Model selection
++const model = computed({
++  get: () => providers.value[providerId]?.model as string | undefined || defaultModel,
++  set: (value) => {
++    if (!providers.value[providerId])
++      providers.value[providerId] = {}
++    providers.value[providerId].model = value
++  },
++})
++
++// Load models
++const providerModels = computed(() => {
++  return providersStore.getModelsForProvider(providerId)
++})
++
++const isLoadingModels = computed(() => {
++  return providersStore.isLoadingModels[providerId] || false
++})
++
++// Check if API key is configured
++const apiKeyConfigured = computed(() => !!providers.value[providerId]?.apiKey)
++
++// Load models on mount
++onMounted(async () => {
++  await providersStore.loadModelsForConfiguredProviders()
++  await providersStore.fetchModelsForProvider(providerId)
++})
++
++// Generate transcription
++async function handleGenerateTranscription(file: File) {
++  const provider = await providersStore.getProviderInstance<TranscriptionProvider>(providerId)
++  if (!provider) {
++    throw new Error('Failed to initialize transcription provider')
++  }
++
++  // Get provider configuration
++  const providerConfig = providerStore.getProviderConfig(providerId)
++
++  // Get model from configuration or use default
++  const modelToUse = providerConfig.model as string | undefined || defaultModel
++
++  return await hearingStore.transcription(
++    providerId,
++    provider,
++    modelToUse,
++    file,
++    'json',
++  )
++}
++
++watch(model, async () => {
++  const providerConfig = providerStore.getProviderConfig(providerId)
++  providerConfig.model = model.value
++})
++</script>
++
++<template>
++  <TranscriptionProviderSettings
++    :provider-id="providerId"
++    :default-model="defaultModel"
++  >
++    <template #basic-settings>
++      <!-- Model selection -->
++      <FieldCombobox
++        v-model="model"
++        label="Model"
++        description="Select the transcription model to use"
++        :options="providerModels.map(m => ({ value: m.id, label: m.name }))"
++        :disabled="isLoadingModels || providerModels.length === 0"
++        placeholder="Select a model..."
++      />
++    </template>
++    <template #playground>
++      <TranscriptionPlayground
++        :generate-transcription="handleGenerateTranscription"
++        :api-key-configured="apiKeyConfigured"
++      />
++    </template>
++  </TranscriptionProviderSettings>
++</template>
++
++<route lang="yaml">
++  meta:
++    layout: settings
++    stageTransition:
++      name: slide
++  </route>
+diff --git a/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts b/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
+index 57e0c3d..9b604aa 100644
+--- a/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
++++ b/packages/stage-ui-mmd/src/composables/mmd/lip-sync.ts
+@@ -1,15 +1,16 @@
+-import type { Profile, WLipSyncAudioNode, WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { VowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
+ import type { Ref } from 'vue'
+ 
+ import type { VowelSlot } from '../../constants/morphs'
+ import type { MorphController } from './morph'
+ 
+-import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import {
+   createWLipSyncVowelDriver,
+   WLIP_SYNC_VOWELS,
+-  wlipsyncProfile,
+ } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import { createVowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
++import { isStageCapacitor } from '@proj-airi/stage-shared'
+ import { shallowRef, watch } from 'vue'
+ 
+ const MMD_SLOT_BY_VOWEL: Record<WLipSyncVowel, VowelSlot> = {
+@@ -31,30 +32,31 @@ export function useMMDLipSync(
+   audioContext: Readonly<Ref<AudioContext | undefined>>,
+   connectSpeech: Readonly<Ref<((node: AudioNode) => () => void) | undefined>>,
+ ) {
+-  const lipSyncNode = shallowRef<WLipSyncAudioNode>()
++  const lipSyncSource = shallowRef<VowelSource>()
+   const vowelDriver = createWLipSyncVowelDriver()
+ 
+   watch(audioContext, (context, _, onCleanup) => {
+-    lipSyncNode.value = undefined
++    lipSyncSource.value = undefined
+     vowelDriver.reset()
+     if (!context)
+       return
+ 
+     let active = true
+-    let createdNode: undefined | WLipSyncAudioNode
++    let createdNode: undefined | AudioNode
+     onCleanup(() => {
+       active = false
+       createdNode?.disconnect()
+     })
+ 
+-    void createWLipSyncNode(context, wlipsyncProfile as Profile)
+-      .then((node) => {
+-        createdNode = node
++    // Android's screen engine crashed with the wLipSync worklet, so it reads loudness there instead.
++    void createVowelSource(context, isStageCapacitor())
++      .then((source) => {
++        createdNode = source.node
+         if (!active) {
+-          node.disconnect()
++          source.node.disconnect()
+           return
+         }
+-        lipSyncNode.value = node
++        lipSyncSource.value = source
+       })
+       .catch((error) => {
+         if (active)
+@@ -62,12 +64,12 @@ export function useMMDLipSync(
+       })
+   }, { immediate: true })
+ 
+-  watch([lipSyncNode, connectSpeech], ([node, connect], _, onCleanup) => {
+-    if (!node || !connect)
++  watch([lipSyncSource, connectSpeech], ([source, connect], _, onCleanup) => {
++    if (!source || !connect)
+       return
+ 
+     try {
+-      onCleanup(connect(node))
++      onCleanup(connect(source.node))
+     }
+     catch (error) {
+       console.error('[stage-ui-mmd] Failed to connect the MMD lip-sync node.', error)
+@@ -75,11 +77,11 @@ export function useMMDLipSync(
+   }, { immediate: true })
+ 
+   function update(morphs: MorphController | undefined, delta = 0.016) {
+-    const node = lipSyncNode.value
+-    if (!morphs || !node)
++    const source = lipSyncSource.value
++    if (!morphs || !source)
+       return
+ 
+-    const weights = vowelDriver.update(node, delta)
++    const weights = vowelDriver.update(source.read(), delta)
+     for (const vowel of WLIP_SYNC_VOWELS)
+       morphs.set(MMD_SLOT_BY_VOWEL[vowel], weights[vowel])
+   }
+diff --git a/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts b/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
+index 9f7dedf..41fe789 100644
+--- a/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
++++ b/packages/stage-ui-three/src/composables/vrm/lip-sync.test.ts
+@@ -1,3 +1,4 @@
++import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import { describe, expect, it, vi } from 'vitest'
+ import { effectScope, nextTick, shallowRef } from 'vue'
+ 
+@@ -13,6 +14,12 @@ vi.mock('@proj-airi/model-driver-lipsync/runtime/wlipsync', () => ({
+   createWLipSyncNode: vi.fn(async () => lipSyncNode),
+ }))
+ 
++const environment = vi.hoisted(() => ({ capacitor: false }))
++
++vi.mock('@proj-airi/stage-shared', () => ({
++  isStageCapacitor: () => environment.capacitor,
++}))
++
+ describe('useVRMLipSync', () => {
+   it('does not clear visemes when lip sync never owned the mouth', () => {
+     const speechActive = shallowRef(false)
+@@ -75,4 +82,38 @@ describe('useVRMLipSync', () => {
+     scope.stop()
+     expect(secondDisconnect).toHaveBeenCalledOnce()
+   })
++
++  it('moves the mouth from loudness alone on Android, without the wLipSync worklet', async () => {
++    // ROOT CAUSE:
++    //
++    // A 3D character loaded the wLipSync AudioWorklet (WebAssembly on the audio thread) as soon as it showed.
++    // On a Huawei phone, the WebView renderer crashed after a character change, and the worklet is the suspect.
++    //
++    // We fixed this by reading loudness from an AnalyserNode on Android.
++    environment.capacitor = true
++    vi.mocked(createWLipSyncNode).mockClear()
++    const analyser = {
++      fftSize: 0,
++      getFloatTimeDomainData: (samples: Float32Array) => samples.fill(0.5),
++      disconnect: vi.fn(),
++    }
++    // eslint-disable-next-line slop/no-chained-type-assertions
++    const context = { createAnalyser: () => analyser } as unknown as AudioContext
++    const connect = vi.fn(() => () => {})
++    const setValue = vi.fn()
++    const scope = effectScope()
++    const lipSync = scope.run(() => useVRMLipSync(shallowRef(context), shallowRef(connect), shallowRef(true)))!
++    // eslint-disable-next-line slop/no-chained-type-assertions
++    const vrm = { expressionManager: { setValue } } as unknown as Parameters<typeof lipSync.update>[0]
++
++    await vi.waitFor(() => {
++      lipSync.update(vrm, 0.016)
++      expect(lipSync.isLipSyncActive.value).toBe(true)
++    })
++
++    expect(connect).toHaveBeenCalledWith(analyser)
++    expect(createWLipSyncNode).not.toHaveBeenCalled()
++    scope.stop()
++    environment.capacitor = false
++  })
+ })
+diff --git a/packages/stage-ui-three/src/composables/vrm/lip-sync.ts b/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
+index 310ab18..1a124f7 100644
+--- a/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
++++ b/packages/stage-ui-three/src/composables/vrm/lip-sync.ts
+@@ -1,13 +1,14 @@
+ import type { VRMCore } from '@pixiv/three-vrm-core'
+-import type { Profile, WLipSyncAudioNode, WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { WLipSyncVowel } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import type { VowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
+ import type { Ref } from 'vue'
+ 
+-import { createWLipSyncNode } from '@proj-airi/model-driver-lipsync/runtime/wlipsync'
+ import {
+   createWLipSyncVowelDriver,
+   WLIP_SYNC_VOWELS,
+-  wlipsyncProfile,
+ } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
++import { createVowelSource } from '@proj-airi/model-driver-lipsync/vowel-source'
++import { isStageCapacitor } from '@proj-airi/stage-shared'
+ import { ref, shallowRef, watch } from 'vue'
+ 
+ const VRM_EXPRESSION_BY_VOWEL: Record<WLipSyncVowel, string> = {
+@@ -30,32 +31,33 @@ export function useVRMLipSync(
+   speechActive: Readonly<Ref<boolean | undefined>>,
+ ) {
+   const isLipSyncActive = ref(false)
+-  const lipSyncNode = shallowRef<WLipSyncAudioNode>()
++  const lipSyncSource = shallowRef<VowelSource>()
+   const ownsVisemes = ref(false)
+   const vowelDriver = createWLipSyncVowelDriver()
+ 
+   watch(audioContext, (context, _, onCleanup) => {
+-    lipSyncNode.value = undefined
++    lipSyncSource.value = undefined
+     vowelDriver.reset()
+     isLipSyncActive.value = false
+     if (!context)
+       return
+ 
+     let active = true
+-    let createdNode: undefined | WLipSyncAudioNode
++    let createdNode: undefined | AudioNode
+     onCleanup(() => {
+       active = false
+       createdNode?.disconnect()
+     })
+ 
+-    void createWLipSyncNode(context, wlipsyncProfile as Profile)
+-      .then((node) => {
+-        createdNode = node
++    // Android's screen engine crashed with the wLipSync worklet, so it reads loudness there instead.
++    void createVowelSource(context, isStageCapacitor())
++      .then((source) => {
++        createdNode = source.node
+         if (!active) {
+-          node.disconnect()
++          source.node.disconnect()
+           return
+         }
+-        lipSyncNode.value = node
++        lipSyncSource.value = source
+       })
+       .catch((error) => {
+         if (active)
+@@ -63,12 +65,12 @@ export function useVRMLipSync(
+       })
+   }, { immediate: true })
+ 
+-  watch([lipSyncNode, connectSpeech], ([node, connect], _, onCleanup) => {
+-    if (!node || !connect)
++  watch([lipSyncSource, connectSpeech], ([source, connect], _, onCleanup) => {
++    if (!source || !connect)
+       return
+ 
+     try {
+-      onCleanup(connect(node))
++      onCleanup(connect(source.node))
+     }
+     catch (error) {
+       console.error('[stage-ui-three] Failed to connect the VRM lip-sync node.', error)
+@@ -93,8 +95,8 @@ export function useVRMLipSync(
+     if (!vrm?.expressionManager)
+       return
+ 
+-    const node = lipSyncNode.value
+-    if (!node || speechActive.value === false) {
++    const source = lipSyncSource.value
++    if (!source || speechActive.value === false) {
+       isLipSyncActive.value = false
+       vowelDriver.reset()
+       releaseVisemes(vrm)
+@@ -102,7 +104,7 @@ export function useVRMLipSync(
+     }
+ 
+     ownsVisemes.value = true
+-    const weights = vowelDriver.update(node, delta)
++    const weights = vowelDriver.update(source.read(), delta)
+     let hasActiveVisemes = false
+     for (const vowel of WLIP_SYNC_VOWELS) {
+       const weight = weights[vowel]
+diff --git a/packages/stage-ui/src/components/scenes/Stage.vue b/packages/stage-ui/src/components/scenes/Stage.vue
+index 1146e6a..272ca82 100644
+--- a/packages/stage-ui/src/components/scenes/Stage.vue
++++ b/packages/stage-ui/src/components/scenes/Stage.vue
+@@ -10,9 +10,10 @@ import { defineInvokeHandler } from '@moeru/eventa'
+ import { errorMessageFrom, sleep } from '@moeru/std'
+ import { BrowserPlayback } from '@proj-airi/audio/browser'
+ import { createLive2DLipSync } from '@proj-airi/model-driver-lipsync'
++import { createAnalyserLipSync } from '@proj-airi/model-driver-lipsync/analyser'
+ import { wlipsyncProfile } from '@proj-airi/model-driver-lipsync/shared/wlipsync'
+ import { normalizeActPayload, Playback, tokenAct } from '@proj-airi/pipelines-audio'
+-import { presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
++import { isStageCapacitor, presenceBubbleIdle, presenceBubbleThinking } from '@proj-airi/stage-shared'
+ import { createLive2D, Live2DScene, useLive2dParams, useSettingsLive2d } from '@proj-airi/stage-ui-live2d'
+ import { MMDScene } from '@proj-airi/stage-ui-mmd'
+ import { SpineScene } from '@proj-airi/stage-ui-spine'
+@@ -220,7 +221,7 @@ viewUpdateCleanups.push(live2dStore.onShouldUpdateView(async () => {
+ const audioAnalyser = ref<AnalyserNode>()
+ const lipSyncStarted = ref(false)
+ const lipSyncLoopId = ref<number>()
+-const live2dLipSync = ref<Live2DLipSync>()
++const live2dLipSync = ref<{ node: AudioNode, getMouthOpen: Live2DLipSync['getMouthOpen'] }>()
+ const live2dLipSyncOptions: Live2DLipSyncOptions = { mouthUpdateIntervalMs: 50, mouthLerpWindowMs: 50 }
+ let playingCount = 0
+ 
+@@ -558,7 +559,9 @@ async function setupLipSync() {
+     return
+ 
+   try {
+-    const lipSync = await createLive2DLipSync(audioContext, wlipsyncProfile as Profile, live2dLipSyncOptions)
++    const lipSync = isStageCapacitor()
++      ? createAnalyserLipSync(audioContext)
++      : await createLive2DLipSync(audioContext, wlipsyncProfile as Profile, live2dLipSyncOptions)
+     live2dLipSync.value = lipSync
+     disconnectLipSync = connectSpeech(lipSync.node)
+     await audioContext.resume()
+diff --git a/packages/stage-ui/src/libs/speech/analyser-meter.ts b/packages/stage-ui/src/libs/speech/analyser-meter.ts
+new file mode 100644
+index 0000000..813ee87
+--- /dev/null
++++ b/packages/stage-ui/src/libs/speech/analyser-meter.ts
+@@ -0,0 +1,19 @@
++import { levelOf } from '@proj-airi/pipelines-audio'
++
++// Android uses this built-in node in place of a capture tap (an AudioWorklet) made for every spoken reply. AIRI's screen
++// engine (WebView 114) crashed during chats. Lip sync avoids worklets too, see model-driver-lipsync/src/analyser.ts.
++
++/** The level of the latest samples of the speech that reaches `node`, on the scale of `levelOf`. */
++export function createAnalyserMeter(context: AudioContext) {
++  const node = context.createAnalyser()
++  node.fftSize = 2048
++  const samples = new Float32Array(node.fftSize)
++
++  return {
++    node,
++    level() {
++      node.getFloatTimeDomainData(samples)
++      return levelOf([samples])
++    },
++  }
++}
+diff --git a/packages/stage-ui/src/libs/speech/device-speech.ts b/packages/stage-ui/src/libs/speech/device-speech.ts
+new file mode 100644
+index 0000000..ed52706
+--- /dev/null
++++ b/packages/stage-ui/src/libs/speech/device-speech.ts
+@@ -0,0 +1,13 @@
++/** Reads text aloud with the voice of the device and returns the audio. */
++export type DeviceSpeech = (text: string, language: string | undefined, signal: AbortSignal) => Promise<Blob>
++
++let deviceSpeech: DeviceSpeech | undefined
++
++/** The host app offers its own voice, for example the text-to-speech engine of Android. */
++export function registerDeviceSpeech(speech: DeviceSpeech) {
++  deviceSpeech = speech
++}
++
++export function getDeviceSpeech() {
++  return deviceSpeech
++}
+diff --git a/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts b/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts
+new file mode 100644
+index 0000000..ad64dca
+--- /dev/null
++++ b/packages/stage-ui/src/libs/speech/gemini-reply-speech.ts
+@@ -0,0 +1,155 @@
++import type { SpeechAudio } from '@proj-airi/core-agent'
++import type { SpeechProvider } from '@proj-airi/provider-inference'
++import type { SpeechModelOptions } from '@xsai/audio'
++
++import { errorMessageFrom } from '@moeru/std'
++import { generateSpeech } from '@xsai/audio'
++import { toast } from 'vue-sonner'
++
++import { getDeviceSpeech } from './device-speech'
++
++/** The longest text of one request. Longer replies are split at sentence ends. */
++const PART_CHARACTERS = 1500
++const GEMINI_SPEECH_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']
++
++/** When each model can be asked again. Gemini counts the quota of each model apart. */
++const blockedUntil = new Map<string, number>()
++let lastNotice: string | undefined
++
++export interface GeminiReplySpeechOptions {
++  provider: Promise<SpeechProvider>
++  model: string
++  voice: string
++  language?: string
++  extraOptions?: Record<string, unknown>
++  providerOptions?: SpeechModelOptions['providerOptions']
++}
++
++/** Splits a reply into as few parts as possible, each at most `limit` characters long. */
++export function splitReply(reply: string, limit = PART_CHARACTERS): string[] {
++  const parts: string[] = []
++  let rest = reply.trim()
++  while (rest.length > limit) {
++    const head = rest.slice(0, limit)
++    const sentenceEnd = Math.max(...['. ', '! ', '? ', '。', '！', '？', '\n'].map(mark => head.lastIndexOf(mark) + 1))
++    const end = sentenceEnd > limit / 2 ? sentenceEnd : head.lastIndexOf(' ') > 0 ? head.lastIndexOf(' ') : limit
++    parts.push(rest.slice(0, end).trim())
++    rest = rest.slice(end).trim()
++  }
++  if (rest)
++    parts.push(rest)
++  // A part without a letter or a digit, such as a lone emoji, has nothing to say.
++  return parts.filter(part => /[\p{L}\p{N}]/u.test(part))
++}
++
++/** How long to wait before the model is asked again, or `undefined` when the error is not about the quota. */
++export function quotaWait(error: unknown): number | undefined {
++  const message = errorMessageFrom(error) ?? ''
++  if ((error as { status?: number })?.status !== 429 && !message.includes('RESOURCE_EXHAUSTED'))
++    return undefined
++  // The daily quota resets at midnight Pacific time, so ask again in an hour.
++  if (message.includes('PerDay'))
++    return 60 * 60_000
++  const retry = /"retryDelay":\s*"(\d+)/.exec(message)
++  return Math.max(60, retry ? Number(retry[1]) : 0) * 1000
++}
++
++/** Each distinct message shows once, so a long chat without the Gemini voice is not full of notices. */
++function notify(message: string) {
++  if (message === lastNotice)
++    return
++  lastNotice = message
++  toast.info(message)
++}
++
++async function synthesizePart(part: string, signal: AbortSignal, options: GeminiReplySpeechOptions): Promise<Blob> {
++  let failure: unknown
++  const models = [options.model, ...GEMINI_SPEECH_MODELS.filter(model => model !== options.model)]
++  for (const model of models) {
++    if ((blockedUntil.get(model) ?? 0) > Date.now())
++      continue
++    try {
++      const client = await options.provider
++      return await generateSpeech(client.speech(model, options.extraOptions), {
++        input: part,
++        voice: options.voice,
++        providerOptions: options.providerOptions,
++        signal,
++      })
++    }
++    catch (error) {
++      signal.throwIfAborted()
++      failure = error
++      const wait = quotaWait(error)
++      // Another model has its own quota. Other errors, such as a wrong key, would fail there too.
++      if (wait === undefined)
++        break
++      blockedUntil.set(model, Date.now() + wait)
++    }
++  }
++
++  const reason = failure === undefined || quotaWait(failure) !== undefined
++    ? 'Gemini\'s free voice limit is used up for now.'
++    : `Gemini voice failed: ${(errorMessageFrom(failure) ?? 'unknown error').slice(0, 160)}.`
++  const deviceSpeech = getDeviceSpeech()
++  if (!deviceSpeech) {
++    notify(reason)
++    throw failure ?? new Error(reason)
++  }
++
++  try {
++    const audio = await deviceSpeech(part, options.language, signal)
++    notify(`${reason} AIRI is using your phone's voice instead.`)
++    return audio
++  }
++  catch (error) {
++    signal.throwIfAborted()
++    notify(`${reason} Your phone's voice did not work either: ${errorMessageFrom(error)}`)
++    throw error
++  }
++}
++
++/**
++ * Speaks a whole reply with Gemini, with one request for each {@link PART_CHARACTERS}.
++ *
++ * Gemini's free tier allows about ten speech requests per model and day, so the usual sentence-by-sentence synthesis
++ * would use up a day in two replies. When Gemini cannot speak, the voice of the device reads the reply.
++ */
++export function geminiReplySpeech(text: ReadableStream<string>, signal: AbortSignal, options: GeminiReplySpeechOptions): ReadableStream<SpeechAudio> {
++  const reader = text.getReader()
++  const cancel = () => void reader.cancel(signal.reason).catch(() => {})
++
++  return new ReadableStream<SpeechAudio>({
++    async start(controller) {
++      signal.addEventListener('abort', cancel, { once: true })
++      try {
++        let reply = ''
++        while (true) {
++          const { value, done } = await reader.read()
++          if (done)
++            break
++          reply += value
++        }
++        for (const part of splitReply(reply)) {
++          signal.throwIfAborted()
++          controller.enqueue({ audio: await synthesizePart(part, signal, options), text: part })
++        }
++        controller.close()
++      }
++      catch (error) {
++        controller.error(error)
++      }
++      finally {
++        signal.removeEventListener('abort', cancel)
++        reader.releaseLock()
++      }
++    },
++    cancel,
++  })
++}
++
++/** Forgets blocked models and shown notices. For tests. */
++export function resetGeminiReplySpeech() {
++  blockedUntil.clear()
++  lastNotice = undefined
++}
+diff --git a/packages/stage-ui/src/libs/voice/speech-output-level-plugin.test.ts b/packages/stage-ui/src/libs/voice/speech-output-level-plugin.test.ts
+index a8a44b0..b0f8223 100644
+--- a/packages/stage-ui/src/libs/voice/speech-output-level-plugin.test.ts
++++ b/packages/stage-ui/src/libs/voice/speech-output-level-plugin.test.ts
+@@ -48,4 +48,47 @@ describe('createSpeechOutputLevelPlugin', () => {
+     await expect.poll(() => levels).toEqual([1, 0])
+     await controller.close()
+   })
++
++  it('reads a meter in place of the captured samples, and only while a response voices', async () => {
++    let reads = 0
++    const connected: string[] = []
++    const played = Promise.withResolvers<{ throughMs: number }>()
++    const playback = new Playback<string>({
++      nowMs: () => 0,
++      play: (clip) => {
++        clip.onStart?.()
++        return { done: played.promise, stop: async () => ({ throughMs: 0 }) }
++      },
++      connect: (node) => {
++        connected.push(node)
++        return () => connected.splice(connected.indexOf(node), 1)
++      },
++    })
++    const controller = new VoiceController({ playback, speech: () => ({ playback, synthesize: async () => new Blob(['speech']) }) })
++    const levels: number[] = []
++    controller.use(createSpeechOutputLevelPlugin<string>({
++      onLevel: level => levels.push(level),
++      meter: () => ({ node: 'analyser', level: () => {
++        reads += 1
++        return 0.5
++      } }),
++    }))
++
++    const response = controller.openResponse({ sessionId: 'alice', turnId: 'meter' })
++    const speech = response.openSpeech({ purpose: 'answer' })
++    speech.write('Hello.')
++    speech.end()
++    await expect.poll(() => levels[0]).toBe(0.5)
++    expect(connected).toEqual(['analyser'])
++
++    played.resolve({ throughMs: 1 })
++    await response.finish()
++    await expect.poll(() => levels.at(-1)).toBe(0)
++    const readsAtEnd = reads
++    await new Promise(resolve => setTimeout(resolve, 150))
++    expect(reads).toBe(readsAtEnd)
++
++    await controller.close()
++    expect(connected).toEqual([])
++  })
+ })
+diff --git a/packages/stage-ui/src/libs/voice/speech-output-level-plugin.ts b/packages/stage-ui/src/libs/voice/speech-output-level-plugin.ts
+index 675c7d1..1970cfc 100644
+--- a/packages/stage-ui/src/libs/voice/speech-output-level-plugin.ts
++++ b/packages/stage-ui/src/libs/voice/speech-output-level-plugin.ts
+@@ -12,14 +12,43 @@ const LEVEL_WINDOW_MS = 50
+  * The observation starts with the first played segment of a response, so the time while the model thinks and the
+  * first sentence synthesizes costs nothing. Responses that overlap share one observation. When the last voicing
+  * response closes, the plugin stops the observation and publishes one 0.
++ *
++ * With a `meter`, the level comes from a node of the audio graph, and the output observation stays closed.
+  */
+-export function createSpeechOutputLevelPlugin(options: { onLevel: (level: number) => void }): VoicePlugin {
++export function createSpeechOutputLevelPlugin<TNode = never>(options: {
++  onLevel: (level: number) => void
++  meter?: () => { node: TNode, level: () => number }
++}): VoicePlugin<TNode> {
+   return {
+     name: 'speech-output-level',
+     setup(scope) {
+       let voicing = 0
+       let observer: Observer | undefined
++      let meter: { node: TNode, level: () => number } | undefined
++      let timer: ReturnType<typeof setInterval> | undefined
++
++      function start() {
++        // A host without a platform audio graph has no `connect`, so it observes the samples.
++        if (!options.meter || !scope.output.connect) {
++          observer ??= scope.output.observe({ windowMs: LEVEL_WINDOW_MS, hopMs: LEVEL_WINDOW_MS }, async ctx => options.onLevel(levelOf(ctx.window.channels)))
++          return
++        }
++        if (!meter) {
++          meter = options.meter()
++          scope.output.connect(meter.node)
++        }
++        const { level } = meter
++        timer ??= setInterval(() => options.onLevel(level()), LEVEL_WINDOW_MS)
++      }
+ 
++      function stop() {
++        observer?.cancel('Speech stopped voicing')
++        observer = undefined
++        clearInterval(timer)
++        timer = undefined
++      }
++
++      scope.onDispose(stop)
+       scope.onOutput((output) => {
+         let started = false
+         output.on('playback-start', () => {
+@@ -27,7 +56,7 @@ export function createSpeechOutputLevelPlugin(options: { onLevel: (level: number
+             return
+           started = true
+           voicing += 1
+-          observer ??= scope.output.observe({ windowMs: LEVEL_WINDOW_MS, hopMs: LEVEL_WINDOW_MS }, async ctx => options.onLevel(levelOf(ctx.window.channels)))
++          start()
+         })
+         output.onDispose(() => {
+           if (!started)
+@@ -35,8 +64,7 @@ export function createSpeechOutputLevelPlugin(options: { onLevel: (level: number
+           voicing -= 1
+           if (voicing > 0)
+             return
+-          observer?.cancel('Speech stopped voicing')
+-          observer = undefined
++          stop()
+           options.onLevel(0)
+         })
+       })
+diff --git a/packages/stage-ui/src/stores/modules/speech.ts b/packages/stage-ui/src/stores/modules/speech.ts
+index ea0e040..6b56e3e 100644
+--- a/packages/stage-ui/src/stores/modules/speech.ts
++++ b/packages/stage-ui/src/stores/modules/speech.ts
+@@ -22,6 +22,7 @@ import { x } from 'xastscript'
+ import { injectKeyPiniaSynced } from '../../libs/pinia/synced-context'
+ import { getDefinedProvider } from '../../libs/providers/providers'
+ import { OFFICIAL_SPEECH_PROVIDER_ID, OFFICIAL_SPEECH_STREAMING_PROVIDER_ID, pickOfficialSpeechVoice, picksSpeechVoiceAutomatically } from '../../libs/providers/providers/official'
++import { geminiReplySpeech } from '../../libs/speech/gemini-reply-speech'
+ import { streamSpeech } from '../../libs/speech/streaming-pipeline'
+ import { useProviderConfigStore } from '../providers/config'
+ import { useProviderStore } from '../providers/provider'
+@@ -791,6 +792,18 @@ export const useSpeechStore = defineStore('speech', () => {
+     if (!model || !voiceId)
+       throw new Error('Speech requires a model and voice')
+     const provider = providersStore.getProviderInstance<SpeechProvider>(providerId)
++    if (providerId === 'google-gemini-audio-speech') {
++      // Gemini's free tier allows few speech requests, so a reply is one request and not one per sentence.
++      const { extraOptions, providerOptions } = toSpeechRequestOptions(config)
++      return { ...output, language, stream: async (text, signal) => geminiReplySpeech(text, AbortSignal.any([signal, synthesisSignal]), {
++        provider,
++        model,
++        voice: voiceId,
++        language: language === 'auto' ? undefined : language,
++        extraOptions,
++        providerOptions,
++      }) }
++    }
+     return { ...output, language, synthesize: async (request, signal) => {
+       signal = AbortSignal.any([signal, synthesisSignal])
+       signal.throwIfAborted()
+diff --git a/packages/stage-ui/src/stores/voice.ts b/packages/stage-ui/src/stores/voice.ts
+index 04aee51..1932bc4 100644
+--- a/packages/stage-ui/src/stores/voice.ts
++++ b/packages/stage-ui/src/stores/voice.ts
+@@ -10,6 +10,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
+ import { errorMessageFrom } from '@moeru/std'
+ import { DEFAULT_SPEECH_THRESHOLD, turnKey } from '@proj-airi/core-agent'
+ import { observeLevel } from '@proj-airi/pipelines-audio'
++import { isStageCapacitor } from '@proj-airi/stage-shared'
+ import { VoiceIdKeys } from '@proj-airi/trace-kit/voice'
+ import { defineStore, storeToRefs } from 'pinia'
+ import { onScopeDispose, shallowRef, watch } from 'vue'
+@@ -21,6 +22,7 @@ import { useVoiceDrafts } from '../composables/voice-drafts'
+ import { useVoiceEndJudge } from '../composables/voice-end-judge'
+ import { createVoiceInputTracer } from '../composables/voice-input-trace'
+ import { useVoiceRephrase } from '../composables/voice-rephrase'
++import { createAnalyserMeter } from '../libs/speech/analyser-meter'
+ import { createSpeakerEvidencePlugin, NO_SPEAKER_CANDIDATES } from '../libs/voice/speaker-evidence-plugin'
+ import { createSpeechOutputLevelPlugin } from '../libs/voice/speech-output-level-plugin'
+ import { createVoiceActivityPlugin } from '../libs/voice/voice-activity-plugin'
+@@ -147,7 +149,10 @@ export const useVoiceStore = defineStore('voice', () => {
+   )
+   // Motion that follows the voice, for example the MAGIC speaking profile, reads this level in every window.
+   controller.use(
+-    createSpeechOutputLevelPlugin({ onLevel: level => getSpeechBusContext().emit(speechOutputLevel, { level }) }),
++    createSpeechOutputLevelPlugin<AudioNode>({
++      onLevel: level => getSpeechBusContext().emit(speechOutputLevel, { level }),
++      meter: isStageCapacitor() ? () => createAnalyserMeter(audioContext.audioContext) : undefined,
++    }),
+     { onError: event => report(event.error) },
+   )
+   const { judge } = useVoiceEndJudge()
