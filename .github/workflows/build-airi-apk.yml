@@ -2,7 +2,9 @@ name: Build AIRI APK
 
 on:
   workflow_dispatch:
-  push:
+  # The signing key is in the Actions cache of arena/fd26184c-pelo-3, and only builds of that branch and of pull
+  # requests into it can read it. An APK with another key does not install over the app and its data.
+  pull_request:
     branches:
       - arena/fd26184c-pelo-3
     paths:
@@ -82,7 +84,13 @@ jobs:
 
       - name: Build the debug APK
         working-directory: airi-src/apps/stage-pocket/android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee gradle.log || {
+            errors=$(grep -E '^e: |error:|What went wrong|^> |Caused by' gradle.log | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Android build::${errors:-See the log}"
+            exit 1
+          }
 
       - name: Check the APK
         run: |
@@ -99,6 +107,10 @@ jobs:
             exit 1
           fi
           echo "::notice::APK signing certificate SHA-256 $cert"
+          if [ "$cert" != "$(cat airi/SIGNING_CERTIFICATE)" ]; then
+            echo "::warning::This APK has a new signing key. It does not install over an earlier AIRI."
+          fi
+          echo "::notice::APK size $(stat -c %s "$apk") bytes. Largest files: $(unzip -lv "$apk" | awk '$3 > 1000000 {print $3, $NF}' | sort -rn | head -15 | tr '\n' ';')"
           mv "$apk" AIRI-P40-debug.apk
 
       - uses: actions/upload-artifact@v4
